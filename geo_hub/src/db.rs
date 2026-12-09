@@ -27,7 +27,22 @@ const BASELINE_SCHEMA_VERSION: i64 = 1;
 /// Ordered incremental migrations applied after the baseline, each stamped into
 /// `PRAGMA user_version` on success and run exactly once (gated by version).
 /// Steps must be forward-only and ordered by ascending version.
-const INCREMENTAL_MIGRATIONS: &[(i64, &str)] = &[];
+const INCREMENTAL_MIGRATIONS: &[(i64, &str)] = &[(
+    2,
+    r#"
+    CREATE TABLE IF NOT EXISTS portal_google_identities (
+        subject TEXT PRIMARY KEY NOT NULL,
+        account_id TEXT UNIQUE NOT NULL REFERENCES marketplace_accounts(account_id)
+    );
+    CREATE TABLE IF NOT EXISTS portal_google_flows (
+        state_hash TEXT PRIMARY KEY NOT NULL,
+        verifier_hash TEXT NOT NULL,
+        link_session_id TEXT,
+        return_path TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+    );
+    "#,
+)];
 
 /// The highest schema version this build knows how to reach.
 fn target_schema_version() -> i64 {

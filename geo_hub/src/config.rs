@@ -176,6 +176,10 @@ pub struct SecurityConfig {
     /// exposed deployment; first-run login still works via the bootstrap
     /// access code, which is seeded directly into the database.
     pub admin_token: Option<String>,
+    /// Canonical HTTPS origin for browser sessions and Google callbacks.
+    pub browser_origin: Option<String>,
+    pub google_client_id: Option<String>,
+    pub google_client_secret: Option<String>,
     /// When true, every non-public `/api/*` route requires a valid portal
     /// session (`Authorization: Bearer <token>`); anonymous callers get 401.
     /// Public paths (health, login, static shell, token-based shares) are
@@ -198,6 +202,9 @@ impl Default for SecurityConfig {
     fn default() -> Self {
         Self {
             admin_token: None,
+            browser_origin: None,
+            google_client_id: None,
+            google_client_secret: None,
             require_session: false,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
             rate_limit_per_min: 0,

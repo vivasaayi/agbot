@@ -40,6 +40,9 @@ services:
       GEO_HUB__SECURITY__ADMIN_TOKEN: ${AGBOT_ADMIN_TOKEN:-}
       # Require a valid portal session on every /api/* route (anonymous → 401).
       # Public-safe default; trusted LAN deployments may explicitly opt out.
+      GEO_HUB__SECURITY__BROWSER_ORIGIN: ${AGBOT_BROWSER_ORIGIN:-}
+      GEO_HUB__SECURITY__GOOGLE_CLIENT_ID: ${AGBOT_GOOGLE_CLIENT_ID:-}
+      GEO_HUB__SECURITY__GOOGLE_CLIENT_SECRET: ${AGBOT_GOOGLE_CLIENT_SECRET:-}
       GEO_HUB__SECURITY__REQUIRE_SESSION: ${AGBOT_REQUIRE_SESSION:-true}
       # Per-client-IP request cap over a 60s window. Requires the reverse proxy
       # to forward the real client IP for meaningful buckets; set 0 only on a

@@ -244,3 +244,30 @@ The native viewer can be configured with `GEO_HUB_URL` as described in
 `geo_viewer/README.md`. Its launcher obtains a portal session, and
 `scripts/package-viewer` produces a separate Mac archive. Build and test a
 clean integration archive on the target-compatible Mac before promoting it.
+
+## Google sign-in for the web
+
+Create a Google OAuth **Web application** client for each environment. Register
+the exact callback URL, for example
+`https://aruviatlas.com/api/portal/google/callback` for production. If the
+Google app is in Testing mode, add the pilot users as test users.
+
+Set these values in the deployment host's private per-environment
+`environment.env` or the appliance's private Compose environment:
+
+- `AGBOT_BROWSER_ORIGIN` is the public HTTPS origin without a trailing slash.
+- `AGBOT_GOOGLE_CLIENT_ID` is the environment's Google OAuth client ID.
+- `AGBOT_GOOGLE_CLIENT_SECRET` is the matching Google OAuth client secret.
+
+An existing user signs in with their access code at `/portal/`, selects
+**Link your Google account**, and confirms the Google account they will use.
+After signing out, **Continue with Google** signs them back into that same
+Atlas account. Each Atlas account can link one Google account. Google sign-in
+requires a linked, active Atlas account.
+
+In staging, verify linking, Google sign-in, logout, and a second account's
+farm isolation. From a signed-out browser, draw a field on the Field Imagery
+page, select **Find Scenes**, and sign in. Confirm the boundary and date are
+restored and the search resumes. Also check a protected layer in both
+`/workspace/` and `/browse`. The native viewer still uses access codes during
+this rollout.

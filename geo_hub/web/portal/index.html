@@ -33,6 +33,10 @@
     Offline &mdash; reconnect to load or save farm data.
   </div>
 
+  <p id="auth-message" class="view-container" role="status" hidden></p>
+  <form id="google-link" class="view-container" method="post" action="/api/portal/google/link" hidden>
+    <button class="primary-button" type="submit">Link your Google account</button>
+  </form>
   <main id="view" class="view-container" aria-live="polite"></main>
 
   <nav id="tab-bar" class="tab-bar" hidden>

@@ -493,3 +493,155 @@ async fn rate_limit_returns_429_after_cap() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn google_start_is_bound_to_the_browser_and_rejects_external_return_urls() -> Result<()> {
+    let app = test_app_with_security(SecurityConfig {
+        require_session: true,
+        google_client_id: Some("test-client".into()),
+        google_client_secret: Some("test-secret".into()),
+        browser_origin: Some("https://atlas.example".into()),
+        ..SecurityConfig::default()
+    })
+    .await?;
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/portal/google/start?return_to=https://elsewhere.example")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = reqwest::Url::parse(response.headers()["location"].to_str()?)?;
+    assert_eq!(location.host_str(), Some("accounts.google.com"));
+    let query: std::collections::HashMap<_, _> = location.query_pairs().into_owned().collect();
+    assert_eq!(
+        query["redirect_uri"],
+        "https://atlas.example/api/portal/google/callback"
+    );
+    assert_eq!(query["code_challenge_method"], "S256");
+    let cookie = response.headers()["set-cookie"].to_str()?;
+    assert!(cookie.contains("Secure; HttpOnly; SameSite=Lax"));
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/portal/google/callback?state={}&code=unused",
+                    query["state"]
+                ))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.headers()["location"], "/portal/?auth=failed");
+    let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM portal_google_flows")
+        .fetch_one(&app.pool)
+        .await?;
+    assert_eq!(
+        pending, 1,
+        "requests without the browser cookie cannot consume the flow"
+    );
+
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/api/portal/google/callback?state={}",
+                query["state"]
+            ))
+            .header("cookie", cookie.split(';').next().unwrap())
+            .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.headers()["location"], "/portal/?auth=failed");
+    let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM portal_google_flows")
+        .fetch_one(&app.pool)
+        .await?;
+    assert_eq!(
+        pending, 0,
+        "a verified callback consumes the flow, including cancellations"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn browser_access_code_creates_cookie_session_and_rejects_cross_origin_writes() -> Result<()>
+{
+    let app = test_app_with_security(SecurityConfig {
+        admin_token: Some(ADMIN_TOKEN.into()),
+        require_session: true,
+        browser_origin: Some("https://atlas.example".into()),
+        ..SecurityConfig::default()
+    })
+    .await?;
+    seed_account(&app.pool, "acct-1", "org-1", "active").await?;
+    let issued = issue_access_code(&app, "acct-1").await?;
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::post("/api/portal/browser/login")
+                .header("origin", "https://atlas.example")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "access_code": issued["access_code"] }).to_string(),
+                ))?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookie = response.headers()["set-cookie"]
+        .to_str()?
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+    assert!(body.get("token").is_none());
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::get("/api/portal/me")
+                .header("cookie", &cookie)
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::post("/api/portal/logout")
+                .header("cookie", &cookie)
+                .header("origin", "https://elsewhere.example")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::post("/api/portal/logout")
+                .header("cookie", &cookie)
+                .header("origin", "https://atlas.example")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = app
+        .router
+        .clone()
+        .oneshot(
+            Request::get("/api/portal/me")
+                .header("cookie", cookie)
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
+}

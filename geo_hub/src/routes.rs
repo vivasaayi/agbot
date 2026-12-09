@@ -326,7 +326,7 @@ mod modis_routes;
 mod orthomosaic_routes;
 mod pipeline_routes;
 mod plugins;
-mod portal;
+pub(crate) mod portal;
 mod portal_onboarding;
 mod product_tiles;
 mod proposals;

@@ -18,13 +18,17 @@ use tower::util::ServiceExt;
 
 async fn test_router(tmp: &TempDir) -> Result<Router> {
     let db_path = tmp.path().join("geo_hub_test.db");
-    let config = HubConfig {
+    let mut config = HubConfig {
         bind_address: "127.0.0.1:0".to_string(),
         database_url: format!("sqlite://{}?mode=rwc", db_path.display()),
         data_root: tmp.path().join("data"),
         ..HubConfig::default()
     };
 
+    // Exercise the optional Google redirect route as well as access-code login.
+    config.security.browser_origin = Some("https://example.test".into());
+    config.security.google_client_id = Some("test-client".into());
+    config.security.google_client_secret = Some("fixture".into());
     config.ensure_data_dirs()?;
     let pool = db::connect_pool(&config).await?;
 

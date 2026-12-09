@@ -1,8 +1,8 @@
 // AGBot Farm portal shell: hash router, view mounting, service worker
 // registration, install prompt, and the offline banner.
 
-import { OFFLINE_EVENT, logout, notificationsSummary } from "./api.js";
-import { clearSession, isLoggedIn } from "./auth.js";
+import { endpoints, OFFLINE_EVENT, logout, notificationsSummary } from "./api.js";
+import { clearSession, getBrowserIdentity, getToken, isLoggedIn, setBrowserIdentity } from "./auth.js";
 import { renderLogin } from "./views/login.js";
 import { renderAddField } from "./views/add-field.js";
 import { renderHome } from "./views/home.js";
@@ -15,6 +15,17 @@ const logoutButton = document.getElementById("logout-button");
 const installButton = document.getElementById("install-button");
 const notificationBadge = document.getElementById("notification-badge");
 const offlineBanner = document.getElementById("offline-banner");
+
+const authMessage = document.getElementById("auth-message");
+const googleLink = document.getElementById("google-link");
+const query = new URLSearchParams(window.location.search);
+const returnToMap = query.get("return_to") === "/";
+let browserConfig = { google: false, cookieLogin: false };
+
+function showAuthMessage(message) {
+  authMessage.textContent = message;
+  authMessage.hidden = !message;
+}
 
 // --- Router -----------------------------------------------------------------
 
@@ -40,11 +51,13 @@ async function mountRoute() {
   const loggedIn = isLoggedIn();
   tabBar.hidden = !loggedIn;
   logoutButton.hidden = !loggedIn;
+  const identity = getBrowserIdentity();
+  googleLink.hidden = !(browserConfig.google && identity && !identity.google_linked);
 
   view.innerHTML = "";
   switch (route.name) {
     case "login":
-      renderLogin(view);
+      renderLogin(view, { ...browserConfig, returnToMap });
       break;
     case "reports":
       renderReports(view);
@@ -91,9 +104,13 @@ window.addEventListener("hashchange", mountRoute);
 logoutButton.addEventListener("click", async () => {
   try {
     await logout();
-  } catch {
-    // Session is cleared locally regardless of server reachability.
+  } catch (error) {
+    if (error.status !== 401 && getBrowserIdentity()) {
+      showAuthMessage("Could not sign out. Check your connection and try again.");
+      return;
+    }
   }
+  showAuthMessage("");
   clearSession();
   window.location.hash = "#/login";
 });
@@ -142,4 +159,47 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-mountRoute();
+async function startPortal() {
+  const [config, identity] = await Promise.allSettled([
+    fetch(endpoints.browserConfig, { cache: "no-store" }).then(response =>
+      response.ok ? response.json() : null),
+    fetch(endpoints.me, { cache: "no-store" }).then(response =>
+      response.ok ? response.json() : null),
+  ]);
+  if (config.status === "fulfilled" && config.value) {
+    browserConfig = { google: config.value.google, cookieLogin: config.value.cookie_login };
+  }
+  if (identity.status === "fulfilled" && identity.value) setBrowserIdentity(identity.value);
+
+  if (returnToMap && !getBrowserIdentity() && getToken()) {
+    try {
+      const response = await fetch(endpoints.me, {
+        headers: { Authorization: `Bearer ${getToken()}` },
+        cache: "no-store",
+      });
+      if (response.status === 401) clearSession();
+    } catch {
+      // The map will show the request error once it is retried.
+    }
+  }
+  if (returnToMap && isLoggedIn()) {
+    window.location.replace("/?auth=complete");
+    return;
+  }
+  const result = query.get("auth");
+  if (result === "failed") {
+    showAuthMessage(isLoggedIn()
+      ? "Google sign-in could not be completed. Try again from your Atlas account."
+      : "Google sign-in could not be completed. Link your Google account after signing in with an access code.");
+  } else if (result === "linked") {
+    showAuthMessage("Google account linked. You can now sign in with Google.");
+  }
+  if (result) {
+    const current = new URL(window.location.href);
+    current.searchParams.delete("auth");
+    window.history.replaceState(null, "", current);
+  }
+  mountRoute();
+}
+
+startPortal();

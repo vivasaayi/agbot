@@ -117,15 +117,23 @@ async function main() {
     assert.ok(await page.locator('#farm-name').isHidden());
     await page.getByRole('link',{name:'Cancel',exact:true}).click();
 
-    // Actual server revocation, then restoring the stale token verifies the
-    // same 401 flow used for expired sessions without altering server clocks.
+    // Re-present the revoked session to verify the expired-session path.
     const token = await page.evaluate(() => localStorage.getItem('agbot_portal_token'));
+    const cookie = (await context.cookies(url.href)).find(cookie => cookie.name === '__Host-atlas_session');
+    assert.ok(token || cookie, 'browser session established');
     await page.locator('#logout-button').click();
     await page.locator('#access-code').waitFor();
-    await page.evaluate(stale => localStorage.setItem('agbot_portal_token',stale),token);
+    assert.ok(!(await context.cookies(url.href)).some(cookie => cookie.name === '__Host-atlas_session'));
+    if (cookie) {
+      await context.addCookies([cookie]);
+      const me = await page.request.get(new URL('/api/portal/me', url).href);
+      assert.equal(me.status(), 401, 'the server rejects the revoked cookie');
+    } else {
+      await page.evaluate(stale => localStorage.setItem('agbot_portal_token', stale), token);
+    }
     await page.goto(`${portal}#/add-field`);
     await page.waitForURL('**/#/login');
-    assert.equal(await page.evaluate(() => localStorage.getItem('agbot_portal_token')),null);
+    assert.equal(await page.evaluate(() => localStorage.getItem('agbot_portal_token')), null);
     assert.deepEqual(errors,[],'no uncaught browser exceptions');
     console.log(JSON.stringify({status:'passed',field_id:fieldId,tests:['login','cancel','GeoJSON import and holes rejection','map drawing','mobile layout','atomic field setup','scouting persistence after reload','existing farm selection','revoked session redirect']},null,2));
   } finally {

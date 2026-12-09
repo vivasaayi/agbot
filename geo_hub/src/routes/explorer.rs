@@ -8,7 +8,15 @@ use imagery_processor::pipeline::calibration::SensorProfile;
 use serde::Deserialize;
 use std::{sync::LazyLock, time::Duration};
 
-pub async fn explorer_home() -> Html<&'static str> {
+#[derive(Deserialize)]
+pub struct HomeQuery {
+    auth: Option<String>,
+}
+
+pub async fn explorer_home(Query(query): Query<HomeQuery>) -> Html<&'static str> {
+    if query.auth.as_deref() == Some("complete") {
+        return super::mobile_app().await;
+    }
     Html(include_str!("../../web/explorer/index.html"))
 }
 

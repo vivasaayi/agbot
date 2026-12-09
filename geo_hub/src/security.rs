@@ -24,8 +24,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
+use crate::browser_auth::{browser_session, same_origin, session_token};
 use crate::error::AppError;
-use crate::routes::{bearer_token, resolve_portal_session};
+use crate::routes::resolve_portal_session;
 use crate::state::AppState;
 
 /// Paths reachable without a session even when the require-session gate is on.
@@ -48,6 +49,10 @@ pub fn is_public_path(path: &str) -> bool {
         "/metrics",
         "/api/ingest/health",
         "/api/portal/login",
+        "/api/portal/browser/config",
+        "/api/portal/browser/login",
+        "/api/portal/google/start",
+        "/api/portal/google/callback",
         "/portal",
     ];
     if EXACT.contains(&path) {
@@ -71,13 +76,20 @@ pub async fn require_session_mw(
     request: Request,
     next: Next,
 ) -> Response {
+    if browser_session(request.headers()).is_some()
+        && !request.method().is_safe()
+        && !same_origin(&state, request.headers())
+    {
+        return AppError::Forbidden("browser request must be same-origin".into()).into_response();
+    }
+
     if !state.config.security.require_session || is_public_path(request.uri().path()) {
         return next.run(request).await;
     }
 
     // Copy the token out before handing `request` to `next.run`, which consumes
     // it (and therefore the borrow of its headers).
-    let token = match bearer_token(request.headers()) {
+    let token = match session_token(request.headers()) {
         Some(token) => token.to_string(),
         None => return AppError::Unauthorized.into_response(),
     };

@@ -603,6 +603,26 @@ pub fn build_router(state: AppState) -> Router {
             "/api/portal/marketplace-entry",
             get(routes::get_marketplace_portal_entry),
         )
+        .route(
+            "/api/portal/browser/config",
+            get(crate::browser_auth::browser_config),
+        )
+        .route(
+            "/api/portal/browser/login",
+            post(crate::browser_auth::browser_login),
+        )
+        .route(
+            "/api/portal/google/start",
+            get(crate::browser_auth::google_start),
+        )
+        .route(
+            "/api/portal/google/link",
+            post(crate::browser_auth::google_link),
+        )
+        .route(
+            "/api/portal/google/callback",
+            get(crate::browser_auth::google_callback),
+        )
         .route("/api/portal/login", post(routes::portal_login))
         .route("/api/portal/logout", post(routes::portal_logout))
         .route("/api/portal/me", get(routes::portal_me))

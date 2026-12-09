@@ -19,7 +19,7 @@ async function main() {
   const args = process.env.AGBOT_TEST_SOFTWARE_WEBGL === '1'
     ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
   const browser = await chromium.launch({headless:true, args});
-  let page, token;
+  let page, token, cookieSession;
   try {
     page = await browser.newPage();
     const errors = [], externalLeaks = [];
@@ -29,18 +29,34 @@ async function main() {
     });
     await page.goto(new URL('/portal/', origin).href);
     await page.locator('#access-code').fill(code);
-    const login = page.waitForResponse(r => r.url() === new URL('/api/portal/login', origin).href && r.request().method() === 'POST');
+    const loginPaths = ['/api/portal/login', '/api/portal/browser/login'].map(path => new URL(path, origin).href);
+    const login = page.waitForResponse(r => loginPaths.includes(r.url()) && r.request().method() === 'POST');
     await page.locator('#login-submit').click();
     const loginResponse = await login;
     assert.equal(loginResponse.status(), 200, 'portal login');
     token = (await loginResponse.json()).token;
-    assert.ok(token, 'portal session');
+    cookieSession = new URL(loginResponse.url()).pathname === '/api/portal/browser/login';
+    if (cookieSession) {
+      const cookie = (await page.context().cookies(origin.href)).find(cookie => cookie.name === '__Host-atlas_session');
+      assert.ok(cookie?.httpOnly && cookie.secure, 'secure browser session cookie');
+      assert.equal(token, undefined, 'cookie login response contains no bearer token');
+    } else {
+      assert.ok(token, 'portal session');
+    }
+    async function assertSession(request) {
+      if (cookieSession) {
+        assert.match(await request.headerValue('cookie'), /__Host-atlas_session=/);
+        assert.equal(await request.headerValue('authorization'), null);
+      } else {
+        assert.ok((await request.headerValue('authorization'))?.startsWith('Bearer '));
+      }
+    }
     await page.waitForURL('**/#/home');
     let next = page.waitForResponse(response => response.url().includes('/api/farms') && response.request().method() === 'GET', {timeout:20000});
     await page.goto(new URL('/workspace/', origin).href);
     let response = await next;
     assert.equal(response.status(), 200, 'workspace farms request');
-    assert.ok(response.request().headers().authorization?.startsWith('Bearer '));
+    await assertSession(response.request());
     if (process.env.AGBOT_TEST_TILE_SCENE) {
       next = page.waitForResponse(r => r.url().includes('/products/ndvi/tiles/') && r.status() === 200, {timeout:20000});
       await page.evaluate(async scene => {
@@ -48,21 +64,22 @@ async function main() {
         map.addProductLayer(scene, 'ndvi');
       }, process.env.AGBOT_TEST_TILE_SCENE);
       response = await next;
-      assert.ok(response.request().headers().authorization?.startsWith('Bearer '), 'workspace tile carries session');
+      await assertSession(response.request());
     }
     next = page.waitForResponse(response => response.url().includes('/api/stac/collections'), {timeout:30000});
     await page.goto(new URL('/browse', origin).href);
     response = await next;
     assert.equal(response.status(), 200, 'browse collections request');
-    assert.ok(response.request().headers().authorization?.startsWith('Bearer '));
+    await assertSession(response.request());
     assert.deepEqual(externalLeaks, [], 'external requests must not receive the session');
     assert.deepEqual(errors, [], 'no uncaught browser exceptions');
     console.log(`Signed-in workspace and browse requests${process.env.AGBOT_TEST_TILE_SCENE ? ' and workspace tile' : ''} passed without leaking the session.`);
   } finally {
     try {
-      if (page && token) {
+      if (page && (token || cookieSession)) {
         const result = await page.request.post(new URL('/api/portal/logout', origin).href, {
-          headers: {Authorization: `Bearer ${token}`}, data: {}, maxRedirects: 0,
+          headers: cookieSession ? {Origin: origin.origin} : {Authorization: `Bearer ${token}`},
+          data: {}, maxRedirects: 0,
         });
         assert.ok(result.ok(), 'temporary portal session revoked');
       }

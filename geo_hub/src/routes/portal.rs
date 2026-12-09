@@ -127,7 +127,8 @@ impl FromRequestParts<AppState> for PortalIdentity {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = bearer_token(&parts.headers).ok_or(AppError::Unauthorized)?;
+        let token =
+            crate::browser_auth::session_token(&parts.headers).ok_or(AppError::Unauthorized)?;
         resolve_portal_session(state, token).await
     }
 }
@@ -177,7 +178,7 @@ impl FromRequestParts<AppState> for OptionalPortalIdentity {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        match bearer_token(&parts.headers) {
+        match crate::browser_auth::session_token(&parts.headers) {
             None => Ok(OptionalPortalIdentity(None)),
             Some(token) => Ok(OptionalPortalIdentity(Some(
                 resolve_portal_session(state, token).await?,
@@ -259,7 +260,10 @@ pub async fn portal_login(
     }
 }
 
-async fn try_portal_login(state: &AppState, access_code: &str) -> Option<PortalLoginResponse> {
+pub(crate) async fn try_portal_login(
+    state: &AppState,
+    access_code: &str,
+) -> Option<PortalLoginResponse> {
     let row = sqlx::query(
         r#"
         SELECT c.code_id, c.account_id, c.org_id, c.expires_at, c.revoked_at,
@@ -289,13 +293,31 @@ async fn try_portal_login(state: &AppState, access_code: &str) -> Option<PortalL
         return None;
     }
 
-    let token = generate_session_token();
-    let created_at = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let expires_at = session_expires_at(now).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let account_id: String = row.get("account_id");
     let org_id: String = row.get("org_id");
     let party_type: String = row.get("party_type");
+    let response = create_portal_session(state, account_id, org_id, party_type)
+        .await
+        .ok()?;
 
+    let _ = sqlx::query("UPDATE portal_access_codes SET last_used_at = ?1 WHERE code_id = ?2")
+        .bind(now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .bind(row.get::<String, _>("code_id"))
+        .execute(&state.pool)
+        .await;
+    Some(response)
+}
+
+pub(crate) async fn create_portal_session(
+    state: &AppState,
+    account_id: String,
+    org_id: String,
+    party_type: String,
+) -> AppResult<PortalLoginResponse> {
+    let token = generate_session_token();
+    let now = Utc::now();
+    let created_at = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let expires_at = session_expires_at(now).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     sqlx::query(
         r#"
         INSERT INTO portal_sessions
@@ -312,16 +334,9 @@ async fn try_portal_login(state: &AppState, access_code: &str) -> Option<PortalL
     .bind(&expires_at)
     .execute(&state.pool)
     .await
-    .ok()?;
+    .map_err(Error::from)?;
 
-    // Best-effort usage tracking on the access code.
-    let _ = sqlx::query("UPDATE portal_access_codes SET last_used_at = ?1 WHERE code_id = ?2")
-        .bind(&created_at)
-        .bind(row.get::<String, _>("code_id"))
-        .execute(&state.pool)
-        .await;
-
-    Some(PortalLoginResponse {
+    Ok(PortalLoginResponse {
         token,
         account_id,
         org_id,
@@ -340,7 +355,7 @@ pub struct PortalLogoutResponse {
 pub async fn portal_logout(
     identity: PortalIdentity,
     State(state): State<AppState>,
-) -> AppResult<Json<PortalLogoutResponse>> {
+) -> AppResult<impl axum::response::IntoResponse> {
     sqlx::query(
         "UPDATE portal_sessions SET revoked_at = ?1 WHERE session_id = ?2 AND revoked_at IS NULL",
     )
@@ -350,10 +365,16 @@ pub async fn portal_logout(
     .await
     .map_err(Error::from)?;
 
-    Ok(Json(PortalLogoutResponse {
-        session_id: identity.session_id,
-        status: "revoked".to_string(),
-    }))
+    Ok((
+        [(
+            axum::http::header::SET_COOKIE,
+            crate::browser_auth::clear_session_cookie(),
+        )],
+        Json(PortalLogoutResponse {
+            session_id: identity.session_id,
+            status: "revoked".to_string(),
+        }),
+    ))
 }
 
 #[derive(Debug, Serialize)]
@@ -361,6 +382,7 @@ pub struct PortalMeResponse {
     pub account_id: String,
     pub org_id: String,
     pub party_type: String,
+    pub google_linked: bool,
     pub farm_count: i64,
     pub field_count: i64,
 }
@@ -382,7 +404,16 @@ pub async fn portal_me(
         .await
         .map_err(Error::from)?;
 
+    let google_linked: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM portal_google_identities WHERE account_id = ?1)",
+    )
+    .bind(&identity.account_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(Error::from)?;
+
     Ok(Json(PortalMeResponse {
+        google_linked,
         account_id: identity.account_id,
         org_id: identity.org_id,
         party_type: identity.party_type,

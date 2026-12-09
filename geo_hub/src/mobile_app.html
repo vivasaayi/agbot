@@ -308,6 +308,9 @@
   <main>
     <header>
       <h1>Field Imagery</h1>
+      <a href="/">Satellite explorer</a>
+      <a href="/portal/?return_to=%2F" id="imagerySignIn">Sign in</a>
+      <a href="/portal/" id="imageryAccount" hidden>My account</a>
       <p class="subhead">Tap the map to pick a field location. The backend handles imagery and calculations.</p>
     </header>
 
@@ -562,14 +565,74 @@
       return { type: "Polygon", coordinates: [ring] };
     }
 
+    const imageryDraftKey = "atlas_imagery_draft";
+    let pendingAction = null;
+
+    $("imagerySignIn").addEventListener("click", () => {
+      try {
+        sessionStorage.setItem(imageryDraftKey, JSON.stringify({
+          inputs: Object.fromEntries(["lat", "lon", "date", "days", "source"].map(id => [id, $(id).value])),
+          points: state.fieldPoints,
+          action: pendingAction,
+          selectedScene: pendingAction === "analyze" ? selectedScene() : null,
+        }));
+      } catch {
+        // Navigation still works when session storage is unavailable.
+      }
+    });
+
+    function restoreImageryDraft() {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("auth") !== "complete") return;
+      url.searchParams.delete("auth");
+      url.pathname = "/app";
+      history.replaceState(null, "", url);
+      try {
+        const draft = JSON.parse(sessionStorage.getItem(imageryDraftKey));
+        sessionStorage.removeItem(imageryDraftKey);
+        if (!draft) return;
+        setPickedLocation(Number(draft.inputs.lat), Number(draft.inputs.lon), true);
+        for (const id of ["lat", "lon", "date", "days", "source"]) $(id).value = draft.inputs[id];
+        state.fieldPoints = draft.points;
+        renderFieldBoundary();
+        if (draft.action === "search") searchScenes();
+        if (draft.action === "analyze") {
+          if (draft.selectedScene) {
+            state.scenes = [draft.selectedScene];
+            state.selectedSceneId = draft.selectedScene.external_scene_id;
+            renderSceneList(state.scenes);
+          }
+          $("analyze").click();
+        }
+      } catch {
+        setStatus("The previous field could not be restored.", "warn");
+      }
+    }
+
+    function imageryAuthHeaders() {
+      try {
+        const token = localStorage.getItem("agbot_portal_token");
+        return token ? { Authorization: `Bearer ${token}` } : {};
+      } catch {
+        return {};
+      }
+    }
+
     $("searchScenes").addEventListener("click", searchScenes);
 
     async function requestMobileJson(url, payload) {
       const response = await fetch(url, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...imageryAuthHeaders() },
         body: JSON.stringify(payload),
       });
+      if (response.status === 401) {
+        pendingAction = url.endsWith("/search") ? "search" : "analyze";
+        $("imagerySignIn").hidden = false;
+        $("imageryAccount").hidden = true;
+        throw new Error("Sign in to continue with this field.");
+      }
+      pendingAction = null;
       const bodyText = await response.text();
       let bodyJson = null;
       if (bodyText) {
@@ -806,6 +869,13 @@
         "'": "&#039;"
       }[char]));
     }
+    fetch("/api/portal/me", { headers: imageryAuthHeaders(), cache: "no-store" }).then(response => {
+      if (response.ok) {
+        $("imagerySignIn").hidden = true;
+        $("imageryAccount").hidden = false;
+      }
+    }).catch(() => {});
+    restoreImageryDraft();
   </script>
 </body>
 </html>

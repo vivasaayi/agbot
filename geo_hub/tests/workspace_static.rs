@@ -15,13 +15,14 @@ use tower::util::ServiceExt;
 
 async fn test_router(tmp: &TempDir) -> Result<Router> {
     let db_path = tmp.path().join("geo_hub_test.db");
-    let config = HubConfig {
+    let mut config = HubConfig {
         bind_address: "127.0.0.1:0".to_string(),
         database_url: format!("sqlite://{}?mode=rwc", db_path.display()),
         data_root: tmp.path().join("data"),
         ..HubConfig::default()
     };
 
+    config.security.require_session = true;
     config.ensure_data_dirs()?;
     let pool = db::connect_pool(&config).await?;
 
@@ -249,5 +250,30 @@ fn catalog_panel_can_toggle_any_tileable_raster_product() -> Result<()> {
         catalog_js.contains("Show layer"),
         "catalog panel must expose a generic GIS layer toggle"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn visitors_can_explore_and_return_to_field_imagery() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let app = test_router(&tmp).await?;
+    for (path, marker) in [
+        ("/", "Satellite explorer"),
+        ("/?auth=complete", "/api/mobile/analyze"),
+        ("/app", "/api/mobile/analyze"),
+    ] {
+        let response = get(app.clone(), path).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 1024 * 1024).await?;
+        assert!(std::str::from_utf8(&body)?.contains(marker), "{path}");
+    }
+    let protected = get(app.clone(), "/api/fields").await?;
+    assert_eq!(protected.status(), StatusCode::UNAUTHORIZED);
+    let invalid = get(
+        app,
+        "/api/explore/observation?collection=private&item=test&latitude=10&longitude=78",
+    )
+    .await?;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
     Ok(())
 }

@@ -17,6 +17,8 @@ const BASE_URL = "";
  */
 export const endpoints = {
   login: "/api/portal/login",
+  browserConfig: "/api/portal/browser/config",
+  googleStart: "/api/portal/google/start",
   logout: "/api/portal/logout",
   me: "/api/portal/me",
   farms: "/api/portal/farms",
@@ -90,7 +92,7 @@ async function request(method, path, { body, auth = true } = {}) {
 
   if (response.status === 401) {
     clearSession();
-    navigateToLogin();
+    if (auth) navigateToLogin();
     const error = new Error("unauthorized");
     error.status = 401;
     throw error;
@@ -120,8 +122,9 @@ async function request(method, path, { body, auth = true } = {}) {
 
 // --- Session ---------------------------------------------------------------
 
-export function login(accessCode) {
-  return request("POST", endpoints.login, {
+export function login(accessCode, cookieLogin = false) {
+  const path = cookieLogin ? "/api/portal/browser/login" : endpoints.login;
+  return request("POST", path, {
     body: { access_code: accessCode },
     auth: false,
   });

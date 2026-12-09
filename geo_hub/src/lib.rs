@@ -5,6 +5,7 @@ pub mod applications;
 pub mod backfill;
 pub mod backup;
 pub mod bootstrap;
+mod browser_auth;
 pub mod catalog;
 pub mod composite_rasters;
 pub mod config;

@@ -311,3 +311,14 @@ On resume, read the checkpoint and continue from the exact next action instead o
 ## Final Response
 
 Lead with the outcome. Include changed files, validation commands, commits, and remaining blockers. Keep the answer concise and factual.
+
+<!-- work-environments:start -->
+## Organization environment contract
+
+For project creation, worktree setup, full-stack tests, database lifecycle,
+staging, or production deployment, read `~/work/.org/environments.md` and use the
+`product-environments` skill. If `ORG_DEV_ROOT` selects another shared checkout,
+read its `environments.md` instead. Install shared agent discovery using that
+checkout's `bin/install.py` on each development machine. Product repositories own
+their runtime adapters. Follow project-specific instructions and user directions.
+<!-- work-environments:end -->

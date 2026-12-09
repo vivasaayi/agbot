@@ -1,13 +1,14 @@
 // Login view: exchange an access code (agb-...) for a bearer session.
 
-import { login } from "../api.js";
-import { storeSession } from "../auth.js";
+import { endpoints, login } from "../api.js";
+import { setBrowserIdentity, storeSession } from "../auth.js";
 
-export function renderLogin(container) {
+export function renderLogin(container, { google, cookieLogin, returnToMap }) {
   const section = document.createElement("section");
   section.className = "view login-view";
   section.innerHTML = `
     <h2>Welcome</h2>
+    ${google ? '<p><a class="primary-button" id="google-sign-in">Continue with Google</a></p>' : ''}
     <p class="muted">Enter the access code shown during local setup or provided by your administrator to see your
     fields, reports, and alerts.</p>
     <form id="login-form" novalidate>
@@ -22,6 +23,10 @@ export function renderLogin(container) {
     </form>
   `;
   container.appendChild(section);
+
+  if (google) {
+    section.querySelector("#google-sign-in").href = endpoints.googleStart + (returnToMap ? "?return_to=%2F" : "");
+  }
 
   const form = section.querySelector("#login-form");
   const input = section.querySelector("#access-code");
@@ -41,9 +46,11 @@ export function renderLogin(container) {
     submit.disabled = true;
     submit.textContent = "Signing in…";
     try {
-      const session = await login(accessCode);
-      storeSession(session);
-      window.location.hash = "#/home";
+      const session = await login(accessCode, cookieLogin);
+      if (cookieLogin) setBrowserIdentity(session);
+      else storeSession(session);
+      if (returnToMap) window.location.replace("/?auth=complete");
+      else window.location.hash = "#/home";
     } catch (error) {
       errorText.textContent = error.offline
         ? "You are offline. Connect to the internet to sign in."

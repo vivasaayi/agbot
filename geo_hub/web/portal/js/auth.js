@@ -2,6 +2,16 @@
 
 const TOKEN_KEY = "agbot_portal_token";
 const IDENTITY_KEY = "agbot_portal_identity";
+let browserIdentity = null;
+
+export function setBrowserIdentity(identity) {
+  clearSession();
+  browserIdentity = identity;
+}
+
+export function getBrowserIdentity() {
+  return browserIdentity;
+}
 
 export function getToken() {
   try {
@@ -12,7 +22,7 @@ export function getToken() {
 }
 
 export function isLoggedIn() {
-  return Boolean(getToken());
+  return Boolean(browserIdentity || getToken());
 }
 
 /** Persist a successful portal login response. */
@@ -43,6 +53,7 @@ export function getIdentity() {
 }
 
 export function clearSession() {
+  browserIdentity = null;
   try {
     window.localStorage.removeItem(TOKEN_KEY);
     window.localStorage.removeItem(IDENTITY_KEY);

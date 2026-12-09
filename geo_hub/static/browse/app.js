@@ -732,14 +732,15 @@ let advisorFieldId = "";
 let selectedFinding = null;
 let activeReportShare = null;
 
+let browserPortalSession = false;
+
 function portalToken() { return localStorage.getItem("agbot_portal_token") || ""; }
 
 async function portalRequest(url, options = {}, expectBlob = false) {
   const token = portalToken();
-  if (!token) throw new Error("No portal session. Sign in through /portal first.");
   const response = await fetch(url, {
     ...options,
-    headers: { Accept: expectBlob ? "application/pdf" : "application/json", ...(options.headers || {}), Authorization: `Bearer ${token}` },
+    headers: { Accept: expectBlob ? "application/pdf" : "application/json", ...(options.headers || {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });
   if (!response.ok) {
     let detail = "";
@@ -757,7 +758,7 @@ function downloadBlob(blob, filename) {
 }
 
 function updatePortalAuthState() {
-  const authenticated = Boolean(portalToken());
+  const authenticated = browserPortalSession || Boolean(portalToken());
   advisorEls.portalAuth.textContent = authenticated
     ? "Portal session found. PDF generation and authenticated download are available."
     : "No portal session found. Sign in at /portal to generate or download a grower PDF.";
@@ -1563,4 +1564,8 @@ async function loadTsSummary(fieldId, metric) {
 
 setStatus("Loading collections…");
 updatePortalAuthState();
+fetch("/api/portal/me", { cache: "no-store" }).then(response => {
+  browserPortalSession = response.ok;
+  updatePortalAuthState();
+}).catch(() => {});
 loadCollections().then(() => setStatus("Ready."));
