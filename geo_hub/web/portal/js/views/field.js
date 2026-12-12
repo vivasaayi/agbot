@@ -20,6 +20,7 @@ import {
   updateActivity,
   updateRecommendationStatus,
 } from "../api.js";
+import { atlasLink, explorerPin } from "/workspace/gis/client.mjs";
 import { renderTimeseriesChart } from "../chart.js";
 
 const LEAFLET_JS = "/workspace/vendor/leaflet/leaflet.js";
@@ -316,7 +317,7 @@ export function renderField(container, fieldId) {
     chartHolder: section.querySelector("#fd-chart"),
   };
 
-  section.querySelector("#fd-atlas").href = "/workspace/atlas/?field=" + encodeURIComponent(fieldId);
+  section.querySelector("#fd-atlas").href = atlasLink(fieldId);
   loadOverviewAndSections(section, state);
   section.querySelector("#fd-refresh").addEventListener("click", () => {
     loadOverviewAndSections(section, state); loadTimeseries(section, state);
@@ -450,7 +451,7 @@ async function setupMap(section, state, overview) {
       marker.setLatLng(latlng);
     }
     const point = [lat.toFixed(6), lng.toFixed(6)].join(",");
-    historyLink.href = "/#" + new URLSearchParams({ point });
+    historyLink.href = explorerPin({lat,lon:lng});
     historyLink.textContent = "View pixel history at " + point.replace(",", ", ") + " ↗";
     historyLink.hidden = false;
   });

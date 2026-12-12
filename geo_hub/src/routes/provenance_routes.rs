@@ -11,11 +11,24 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 
 pub async fn list_time_series_points(
+    identity: portal::OptionalPortalIdentity,
     Query(query): Query<TimeSeriesPointListQuery>,
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<TimeSeriesPointResponse>>> {
     let entity_ref = normalize_optional_text(query.entity_ref)
         .ok_or_else(|| AppError::BadRequest("entity_ref is required".to_string()))?;
+    if let Some(org) = identity.org_id() {
+        if let Some(id) = entity_ref.strip_prefix("device:") {
+            crate::security::owned_device(&state, org, id).await?;
+        } else if let Some(reference) = entity_ref.strip_prefix("field:") {
+            let field = reference
+                .split_once(":zone:")
+                .map_or(reference, |(field, _)| field);
+            portal::owned_field(&state, org, field).await?;
+        } else {
+            return Err(AppError::NotFound);
+        }
+    }
     let metric = normalize_optional_text(query.metric);
     let start = normalize_optional_text(query.start);
     let end = normalize_optional_text(query.end);

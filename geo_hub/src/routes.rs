@@ -1731,7 +1731,10 @@ async fn collect_scene_products(
     Ok(products.into_values().collect())
 }
 
-async fn load_layer_rows(state: &AppState) -> AppResult<Vec<sqlx::sqlite::SqliteRow>> {
+async fn load_layer_rows(
+    state: &AppState,
+    org: Option<&str>,
+) -> AppResult<Vec<sqlx::sqlite::SqliteRow>> {
     let rows = sqlx::query(
         r#"
         SELECT
@@ -1771,9 +1774,13 @@ async fn load_layer_rows(state: &AppState) -> AppResult<Vec<sqlx::sqlite::Sqlite
         LEFT JOIN scene_ingests i ON i.scene_id = s.scene_id
         LEFT JOIN scene_spatial_refs sr ON sr.scene_id = s.scene_id
         LEFT JOIN fields f ON f.field_id = COALESCE(p.field_id, s.field_id)
+        WHERE ?1 IS NULL OR (CASE WHEN s.field_id IS NULL THEN s.owner ELSE
+            (SELECT owner FROM fields WHERE field_id=s.field_id) END=?1
+            AND (p.field_id IS NULL OR f.owner=?1))
         ORDER BY s.acquired_at DESC, p.kind ASC
         "#,
     )
+    .bind(org)
     .fetch_all(&state.pool)
     .await
     .map_err(Error::from)?;

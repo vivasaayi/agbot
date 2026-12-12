@@ -127,6 +127,9 @@ impl FromRequestParts<AppState> for PortalIdentity {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        if let Some(id) = parts.extensions.get::<PortalIdentity>() {
+            return Ok(id.clone());
+        }
         let token =
             crate::browser_auth::session_token(&parts.headers).ok_or(AppError::Unauthorized)?;
         resolve_portal_session(state, token).await
@@ -178,6 +181,9 @@ impl FromRequestParts<AppState> for OptionalPortalIdentity {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        if let Some(id) = parts.extensions.get::<PortalIdentity>() {
+            return Ok(Self(Some(id.clone())));
+        }
         match crate::browser_auth::session_token(&parts.headers) {
             None => Ok(OptionalPortalIdentity(None)),
             Some(token) => Ok(OptionalPortalIdentity(Some(

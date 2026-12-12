@@ -44,6 +44,7 @@ pub async fn list_field_scenes(
 }
 
 pub async fn list_field_scene_refresh_advisories(
+    identity: portal::OptionalPortalIdentity,
     Path(field_id): Path<String>,
     State(state): State<AppState>,
 ) -> AppResult<Json<SceneRefreshAdvisoriesResponse>> {
@@ -90,11 +91,11 @@ pub async fn list_field_scene_refresh_advisories(
         .ok_or_else(|| AppError::BadRequest("current scene acquired_at is invalid".to_string()))?;
 
     let candidate_rows = sqlx::query(
-        "SELECT scene_id, owner, sensor, acquired_at, data_path, metadata_json, cloud_cover, season_id FROM scenes WHERE scene_id != ?1 AND acquired_at > ?2 AND (?3 IS NULL OR season_id = ?3) ORDER BY acquired_at DESC",
+        "SELECT scene_id, owner, sensor, acquired_at, data_path, metadata_json, cloud_cover, season_id FROM scenes WHERE scene_id != ?1 AND acquired_at > ?2 AND (?3 IS NULL OR season_id = ?3) AND (?4 IS NULL OR CASE WHEN field_id IS NULL THEN owner ELSE (SELECT f.owner FROM fields f WHERE f.field_id=scenes.field_id) END=?4) ORDER BY acquired_at DESC",
     )
     .bind(&current_scene_id)
     .bind(&current_acquired_at)
-    .bind(current_season_id.clone())
+    .bind(current_season_id.clone()).bind(identity.org_id())
     .fetch_all(&state.pool)
     .await
     .map_err(Error::from)?;
@@ -344,11 +345,14 @@ pub async fn link_scene_to_field(
     get_scene(Path(scene_id), State(state)).await
 }
 
-pub async fn list_scenes(State(state): State<AppState>) -> AppResult<Json<Vec<SceneSummary>>> {
+pub async fn list_scenes(
+    identity: portal::OptionalPortalIdentity,
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<SceneSummary>>> {
     let rows =
         sqlx::query(
-            "SELECT scene_id, owner, sensor, acquired_at, created_at, field_id, season_id, linked_at FROM scenes ORDER BY acquired_at DESC",
-        )
+            "SELECT scene_id, owner, sensor, acquired_at, created_at, field_id, season_id, linked_at FROM scenes s WHERE ?1 IS NULL OR CASE WHEN field_id IS NULL THEN owner ELSE (SELECT f.owner FROM fields f WHERE f.field_id=s.field_id) END=?1 ORDER BY acquired_at DESC",
+        ).bind(identity.org_id())
             .fetch_all(&state.pool)
             .await
             .map_err(Error::from)?;
@@ -434,13 +438,14 @@ pub async fn get_scene(
 }
 
 pub async fn list_layers(
+    identity: portal::OptionalPortalIdentity,
     Query(query): Query<LayerListQuery>,
     State(state): State<AppState>,
 ) -> AppResult<Json<LayerListResponse>> {
     let page = query.page.unwrap_or(1).max(1);
     let page_size = query.page_size.unwrap_or(50).clamp(1, 100);
     let stale_after_days = normalized_stale_after_days(query.stale_after_days);
-    let rows = load_layer_rows(&state).await?;
+    let rows = load_layer_rows(&state, identity.org_id()).await?;
     let mut layers = Vec::new();
 
     for row in rows {
@@ -531,7 +536,7 @@ pub async fn publish_open_data_layer(
 pub async fn list_open_data_layers(
     State(state): State<AppState>,
 ) -> AppResult<Json<OpenDataCatalogResponse>> {
-    let rows = load_layer_rows(&state).await?;
+    let rows = load_layer_rows(&state, None).await?;
     let mut layers = Vec::new();
     for row in rows {
         if let Some(layer) = layer_from_row(&row, false, DEFAULT_LAYER_STALE_AFTER_DAYS).await? {
@@ -707,6 +712,10 @@ pub async fn stream_product(
 
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
 
     if let Some(filename) = product_path.file_name().and_then(|name| name.to_str()) {
         if let Ok(value) = HeaderValue::from_str(&format!("inline; filename=\"{}\"", filename)) {
@@ -764,7 +773,7 @@ pub async fn stream_product_tile(
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
     headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=300"),
+        HeaderValue::from_static("private, no-store"),
     );
 
     Ok((headers, body).into_response())

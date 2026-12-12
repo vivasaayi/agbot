@@ -257,9 +257,25 @@ pub struct PipelineRunBody {
 /// `POST /api/pipeline/run`: enqueue discover job(s) for a field now,
 /// without waiting for the subscription cadence.
 pub async fn run_pipeline_now(
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
     Json(body): Json<PipelineRunBody>,
 ) -> Result<Json<serde_json::Value>, PipelineRouteError> {
+    if let Some(org) = identity.org_id() {
+        let visible: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM fields WHERE field_id=? AND owner=?)")
+                .bind(&body.field_id)
+                .bind(org)
+                .fetch_one(&state.pool)
+                .await
+                .map_err(PipelineError::from)?;
+        if !visible {
+            return Err(PipelineRouteError::not_found(
+                "field_not_found",
+                "Field not found",
+            ));
+        }
+    }
     if let Some(dataset) = &body.dataset {
         validate_dataset(dataset)?;
     }
@@ -331,6 +347,7 @@ pub struct JobListQuery {
 
 /// `GET /api/pipeline/jobs?field_id=&status=&limit=`, newest first.
 pub async fn list_pipeline_jobs(
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
     Query(query): Query<JobListQuery>,
 ) -> Result<Json<serde_json::Value>, PipelineRouteError> {
@@ -340,13 +357,14 @@ pub async fn list_pipeline_jobs(
         .map(JobStatus::parse)
         .transpose()
         .map_err(|err| PipelineRouteError::bad_request("invalid_status", err.to_string()))?;
-    let jobs = pipeline::list_jobs_filtered(
+    let jobs = pipeline::list_visible_jobs(
         &state.pool,
         &JobFilter {
             field_id: query.field_id,
             status,
             limit: query.limit,
         },
+        identity.org_id(),
     )
     .await?;
     Ok(Json(json!({ "jobs": jobs })))

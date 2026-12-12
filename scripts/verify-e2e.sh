@@ -30,12 +30,7 @@ origin_lon=$(python3 -c 'import json;print(json.load(open("flight_sim_cpp/sample
 "$cargo_bin" run --locked -j "$jobs" -p lidar_mapper --bin sim_world_map -- \
   --input "$run_dir/flight.lidar.jsonl" --output-dir "$run_dir/world-map" \
   --origin-latitude="$origin_lat" --origin-longitude="$origin_lon"
-for directory in local-map world-map; do
-  GEO_HUB__DATABASE_URL="sqlite://$run_dir/hub.db?mode=rwc" \
-  GEO_HUB__DATA_ROOT="$run_dir/hub-data" \
-  GEO_HUB__BOOTSTRAP__ENABLED=false \
-  "$cargo_bin" run --locked -j "$jobs" -p geo_hub -- catalog register "$run_dir/$directory"
-done
+"$cargo_bin" build --locked -j "$jobs" -p geo_hub --bin geo_hub
 hub_target=$("$cargo_bin" metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 AGBOT_TEST_DISPOSABLE=1 AGBOT_TEST_STATE="$run_dir" AGBOT_HUB_BINARY="$hub_target/debug/geo_hub" \
   node scripts/test-workspace-products.cjs

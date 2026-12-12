@@ -106,10 +106,27 @@ impl IntoResponse for SatelliteDeriveError {
 
 /// `POST /api/satellite/derive`.
 pub async fn satellite_derive(
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
     resolver: Option<Extension<SatelliteCogResolver>>,
     Json(body): Json<SatelliteDeriveBody>,
 ) -> Result<Json<serde_json::Value>, SatelliteDeriveError> {
+    if let (Some(org), Some(field)) = (identity.org_id(), body.field_id.as_deref()) {
+        super::portal::owned_field(&state, org, field)
+            .await
+            .map_err(|err| match err {
+                crate::error::AppError::NotFound => SatelliteDeriveError {
+                    status: StatusCode::NOT_FOUND,
+                    code: "field_not_found".into(),
+                    message: "Field not found".into(),
+                },
+                _ => SatelliteDeriveError {
+                    status: StatusCode::INTERNAL_SERVER_ERROR,
+                    code: "field_lookup".into(),
+                    message: "Field lookup failed".into(),
+                },
+            })?;
+    }
     let product = derive_product_from_key(&body.index)?;
     let [min_lon, min_lat, max_lon, max_lat] = body.aoi;
     let aoi = GeoBounds {

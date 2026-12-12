@@ -672,8 +672,16 @@ pub async fn list_jobs_filtered(
     pool: &DbPool,
     filter: &JobFilter,
 ) -> Result<Vec<PipelineJob>, PipelineError> {
+    list_visible_jobs(pool, filter, None).await
+}
+
+pub(crate) async fn list_visible_jobs(
+    pool: &DbPool,
+    filter: &JobFilter,
+    org: Option<&str>,
+) -> Result<Vec<PipelineJob>, PipelineError> {
     let limit = filter.limit.unwrap_or(100).clamp(1, 500);
-    let mut sql = String::from("SELECT * FROM pipeline_jobs WHERE 1 = 1");
+    let mut sql=String::from("SELECT * FROM pipeline_jobs WHERE (? IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=?))");
     if filter.field_id.is_some() {
         sql.push_str(" AND field_id = ?");
     }
@@ -682,7 +690,7 @@ pub async fn list_jobs_filtered(
     }
     sql.push_str(" ORDER BY created_at DESC, job_key DESC LIMIT ?");
 
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(&sql).bind(org).bind(org);
     if let Some(field_id) = &filter.field_id {
         query = query.bind(field_id);
     }

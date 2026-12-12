@@ -1,4 +1,4 @@
-// Uses an already populated disposable catalog; owns only its child server.
+// Creates a disposable farm, imports simulated map sidecars, then checks persistence.
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
 const {randomBytes} = require('node:crypto');
@@ -41,6 +41,22 @@ const fs = require('node:fs/promises');
       await page.goto(`${base}/portal/`);
       await page.locator('#access-code').fill(code); await page.locator('#login-submit').click();
       await page.waitForURL('**/#/home');
+      if (round === 0) {
+        const {promisify}=require('node:util');
+        const {execFile}=require('node:child_process');
+        const result=await promisify(execFile)('node', ['scripts/test-farmer-browser.cjs'], {
+          env:{...process.env,AGBOT_TEST_URL:base,AGBOT_TEST_ACCESS_CODE:code},
+        });
+        savedField=result.stdout.match(/"field_id":\s*"([^"]+)"/)[1];
+        console.log('workspace: farmer onboarding and scouting browser checks passed');
+        const farm=result.stdout.match(/"farm_id":\s*"([^"]+)"/)[1];
+        for(const directory of ['local-map','world-map']){
+          await promisify(execFile)(binary,['catalog','register',state+'/'+directory,'--farm-id',farm],{
+            env:{...process.env,GEO_HUB__DATABASE_URL:`sqlite://${state}/hub.db?mode=rwc`,
+              GEO_HUB__DATA_ROOT:`${state}/hub-data`,GEO_HUB__BOOTSTRAP__ENABLED:'false'}
+          });
+        }
+      }
       await page.goto(`${base}/workspace/`);
       const toggle=page.locator('#layers-panel .layer-row').filter({hasText:'sim_elevation'}).locator('input[type=checkbox]');
       await toggle.waitFor();
@@ -59,15 +75,7 @@ const fs = require('node:fs/promises');
       }));
       assert.deepEqual(errors,[]);
       await page.screenshot({path:`${state}/workspace-${round}.png`});
-      if (round === 0) {
-        const {promisify}=require('node:util');
-        const {execFile}=require('node:child_process');
-        const result=await promisify(execFile)('node', ['scripts/test-farmer-browser.cjs'], {
-          env:{...process.env,AGBOT_TEST_URL:base,AGBOT_TEST_ACCESS_CODE:code},
-        });
-        savedField=result.stdout.match(/"field_id":\s*"([^"]+)"/)[1];
-        console.log('workspace: farmer onboarding and scouting browser checks passed');
-      } else {
+      if (round === 1) {
         await page.goto(`${base}/portal/#/field/${savedField}`);
         await page.locator('#fd-activity-list').getByText(/Browser smoke scouting observation/).waitFor();
         console.log('workspace: field and scouting note persisted across server restart');

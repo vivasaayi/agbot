@@ -158,20 +158,13 @@ pub async fn catalog_product_web_tile(
         .parse::<u32>()
         .map_err(|_| AppError::BadRequest("invalid tile y coordinate".to_string()))?;
 
-    let product = catalog::get_product(&state.pool, &product_id)
+    let product = catalog::get_visible_product(&state.pool, &product_id, identity.org_id())
         .await
         .map_err(|err| AppError::Anyhow(err.into()))?
         .ok_or(AppError::NotFound)?;
 
     if !matches!(product.status.as_str(), "registered" | "published") {
         return Err(AppError::NotFound);
-    }
-    if let Some(org) = identity.org_id() {
-        if let Some(field) = &product.field_id {
-            super::portal::owned_field(&state, org, field).await?;
-        } else if let Some(farm) = &product.farm_id {
-            super::portal::owned_farm(&state, org, farm).await?;
-        }
     }
     let true_color = is_true_color_kind(&product.kind);
 

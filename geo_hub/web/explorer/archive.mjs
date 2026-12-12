@@ -1,14 +1,7 @@
 const origin = 'https://planetarycomputer.microsoft.com';
 const search = origin + '/api/stac/v1/search';
 
-export function parseCoordinates(input) {
-  const parts = input.trim().split(',');
-  if (parts.length !== 2 || parts.some((value) => !value.trim())) return null;
-  const [lat, lon] = parts.map(Number);
-  return Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180
-    ? { lat, lon }
-    : null;
-}
+export { parseCoordinates } from '../gis/client.mjs';
 
 export function archiveUrl({ lat, lon }, source, start, end) {
   const url = new URL(search);

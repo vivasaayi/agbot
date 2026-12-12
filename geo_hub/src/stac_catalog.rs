@@ -279,8 +279,11 @@ pub struct CollectionSummary {
 
 /// Derive the collection set with spatial/temporal extents in one grouped
 /// query over `catalog_products`.
-pub async fn collection_summaries(pool: &DbPool) -> Result<Vec<CollectionSummary>, StacError> {
-    let rows = sqlx::query(
+pub async fn collection_summaries(
+    pool: &DbPool,
+    org: Option<&str>,
+) -> Result<Vec<CollectionSummary>, StacError> {
+    let sql = format!(
         r#"
         SELECT
             CASE
@@ -295,14 +298,19 @@ pub async fn collection_summaries(pool: &DbPool) -> Result<Vec<CollectionSummary
             MAX(bbox_max_y) AS max_y,
             MIN(temporal_start) AS temporal_start,
             MAX(temporal_end) AS temporal_end
-        FROM catalog_products
+        FROM catalog_products p WHERE {}
         GROUP BY collection_id
         ORDER BY collection_id ASC
         "#,
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(CatalogError::from)?;
+        catalog::VISIBLE_PRODUCT
+    );
+    let rows = sqlx::query(&sql)
+        .bind(org)
+        .bind(org)
+        .bind(org)
+        .fetch_all(pool)
+        .await
+        .map_err(CatalogError::from)?;
 
     Ok(rows
         .into_iter()
@@ -634,6 +642,7 @@ pub fn product_to_item(
 /// of products in one query.
 pub async fn load_input_edges(
     pool: &DbPool,
+    org: Option<&str>,
     product_ids: &[String],
 ) -> Result<BTreeMap<String, Vec<ItemInputEdge>>, StacError> {
     let mut edges: BTreeMap<String, Vec<ItemInputEdge>> = BTreeMap::new();
@@ -646,11 +655,12 @@ pub async fn load_input_edges(
         SELECT e.product_id, e.input_product_id, e.role, p.level, p.kind
         FROM catalog_product_inputs e
         LEFT JOIN catalog_products p ON p.product_id = e.input_product_id
-        WHERE e.product_id IN ({placeholders})
+        WHERE {} AND e.product_id IN ({placeholders})
         ORDER BY e.product_id ASC, e.role ASC, e.input_product_id ASC
-        "#
+        "#,
+        catalog::VISIBLE_PRODUCT
     );
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(&sql).bind(org).bind(org).bind(org);
     for id in product_ids {
         query = query.bind(id);
     }
@@ -802,9 +812,13 @@ fn rfc3339_utc(dt: &DateTime<Utc>) -> String {
 /// internal catalog is small, so in-memory pagination over the filtered set is
 /// deliberate and keeps this layered on `catalog::list_products` instead of a
 /// parallel SQL builder.
-pub async fn search(pool: &DbPool, request: &SearchRequest) -> Result<SearchPage, StacError> {
+pub async fn search(
+    pool: &DbPool,
+    request: &SearchRequest,
+    org: Option<&str>,
+) -> Result<SearchPage, StacError> {
     // Resolve which collections to scan; unknown requested ids are 404s.
-    let summaries = collection_summaries(pool).await?;
+    let summaries = collection_summaries(pool, org).await?;
     let known: Vec<String> = summaries.iter().map(|s| s.id.clone()).collect();
     let scan: Vec<String> = match &request.collections {
         Some(requested) => {
@@ -838,7 +852,7 @@ pub async fn search(pool: &DbPool, request: &SearchRequest) -> Result<SearchPage
             // keep products whose interval overlaps [start, end].
             filter.temporal_start = temporal_start.clone();
             filter.temporal_end = temporal_end.clone();
-            for record in catalog::list_products(pool, &filter).await? {
+            for record in catalog::list_visible_products(pool, &filter, org).await? {
                 if seen.insert(record.product_id.clone()) {
                     records.push(record);
                 }
@@ -860,7 +874,7 @@ pub async fn search(pool: &DbPool, request: &SearchRequest) -> Result<SearchPage
     // Map records to items, skipping STAC-invalid ones; paginate over the
     // valid items so pages are dense.
     let ids: Vec<String> = records.iter().map(|r| r.product_id.clone()).collect();
-    let edges = load_input_edges(pool, &ids).await?;
+    let edges = load_input_edges(pool, org, &ids).await?;
     let mut skipped = 0usize;
     let mut items = Vec::new();
     for record in &records {
@@ -884,6 +898,7 @@ pub async fn search(pool: &DbPool, request: &SearchRequest) -> Result<SearchPage
 /// Fetch a single item by collection + id, verifying membership.
 pub async fn get_item(
     pool: &DbPool,
+    org: Option<&str>,
     collection_id: &str,
     item_id: &str,
 ) -> Result<StacItem, StacError> {
@@ -891,13 +906,13 @@ pub async fn get_item(
         collection_id: collection_id.to_string(),
         item_id: item_id.to_string(),
     };
-    let product = catalog::get_product(pool, item_id)
+    let product = catalog::get_visible_product(pool, item_id, org)
         .await?
         .ok_or_else(not_found)?;
     if collection_id_for(product.level, &product.kind) != collection_id {
         return Err(not_found());
     }
-    let edges = load_input_edges(pool, std::slice::from_ref(&product.product_id)).await?;
+    let edges = load_input_edges(pool, org, std::slice::from_ref(&product.product_id)).await?;
     let inputs = edges
         .get(&product.product_id)
         .map(Vec::as_slice)

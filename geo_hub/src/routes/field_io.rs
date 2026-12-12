@@ -135,11 +135,19 @@ pub async fn export_field_records_geojson(
 }
 
 pub async fn create_field(
+    identity: portal::OptionalPortalIdentity,
     State(state): State<AppState>,
     Json(request): Json<CreateFieldRequest>,
 ) -> AppResult<Json<FieldRecord>> {
     let mut field = build_field_record(request)?;
-    field.owner = field_owner_for_farm(&state, field.farm_id.as_deref(), &field.owner).await?;
+    if let Some(org) = identity.org_id() {
+        if let Some(farm) = field.farm_id.as_deref() {
+            portal::owned_farm(&state, org, farm).await?;
+        }
+        field.owner = org.to_owned();
+    } else {
+        field.owner = field_owner_for_farm(&state, field.farm_id.as_deref(), &field.owner).await?;
+    }
     field.org_id = field.owner.clone();
 
     sqlx::query(

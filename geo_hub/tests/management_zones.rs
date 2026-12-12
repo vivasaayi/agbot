@@ -55,25 +55,7 @@ async fn call(
 #[tokio::test]
 async fn management_zones_validate_ownership_versions_and_reopening() -> Result<()> {
     let tmp = tempfile::tempdir()?;
-    let config = HubConfig {
-        database_url: format!(
-            "sqlite://{}?mode=rwc",
-            tmp.path().join("zones.db").display()
-        ),
-        data_root: tmp.path().join("data"),
-        ..Default::default()
-    };
-    config.ensure_data_dirs()?;
-    let pool = db::connect_pool(&config).await?;
-    for org in ["east", "west"] {
-        sqlx::query("INSERT INTO marketplace_accounts(account_id,org_id,party_type,role_refs_json,status,created_at,updated_at) VALUES (?,?,'farmer','[]','active',datetime('now'),datetime('now'))").bind(org).bind(org).execute(&pool).await?;
-        sqlx::query("INSERT INTO portal_sessions(session_id,token_hash,account_id,org_id,created_at,expires_at,last_seen_at) VALUES(?,?,?,?,datetime('now'),?,datetime('now'))").bind(org).bind(hash_token(org)).bind(org).bind(org).bind((Utc::now()+Duration::days(1)).to_rfc3339()).execute(&pool).await?;
-    }
-    let boundary = json!({"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]});
-    for id in ["field-1", "field-2"] {
-        sqlx::query("INSERT INTO fields(field_id,owner,name,boundary_json,created_at) VALUES (?,'east','Field',?,datetime('now'))").bind(id).bind(boundary.to_string()).execute(&pool).await?;
-    }
-    pool.close().await;
+    let config = fixture(&tmp).await?;
     let app = open(&config).await?;
     let ring = json!([[0.01, 0.01], [0.02, 0.01], [0.02, 0.02], [0.01, 0.01]]);
     let draft = json!({"name":"  South strip  ","ring":ring});
@@ -144,5 +126,229 @@ async fn management_zones_validate_ownership_versions_and_reopening() -> Result<
     .await?;
     assert_eq!(restored["archived"], false);
     assert_eq!(restored["version"], 4);
+    Ok(())
+}
+
+async fn fixture(tmp: &tempfile::TempDir) -> Result<HubConfig> {
+    let config = HubConfig {
+        database_url: format!(
+            "sqlite://{}?mode=rwc",
+            tmp.path().join("zones.db").display()
+        ),
+        data_root: tmp.path().join("data"),
+        ..Default::default()
+    };
+    config.ensure_data_dirs()?;
+    let pool = db::connect_pool(&config).await?;
+    for org in ["east", "west"] {
+        sqlx::query("INSERT INTO marketplace_accounts(account_id,org_id,party_type,role_refs_json,status,created_at,updated_at) VALUES (?,?,'farmer','[]','active',datetime('now'),datetime('now'))").bind(org).bind(org).execute(&pool).await?;
+        sqlx::query("INSERT INTO portal_sessions(session_id,token_hash,account_id,org_id,created_at,expires_at,last_seen_at) VALUES(?,?,?,?,datetime('now'),?,datetime('now'))").bind(org).bind(hash_token(org)).bind(org).bind(org).bind((Utc::now()+Duration::days(1)).to_rfc3339()).execute(&pool).await?;
+    }
+    let boundary = json!({"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]});
+    for id in ["field-1", "field-2"] {
+        sqlx::query("INSERT INTO fields(field_id,owner,name,boundary_json,created_at) VALUES (?,'east','Field',?,datetime('now'))").bind(id).bind(boundary.to_string()).execute(&pool).await?;
+    }
+    pool.close().await;
+    Ok(config)
+}
+
+#[tokio::test]
+async fn gis_reads_share_organization_scope() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut config = fixture(&tmp).await?;
+    config.security.require_session = true;
+    let pool = db::connect_pool(&config).await?;
+    sqlx::query("INSERT INTO farms(farm_id,owner,name,created_at) VALUES ('farm','west','West',datetime('now'))").execute(&pool).await?;
+    sqlx::query("INSERT INTO scenes(scene_id,owner,field_id,sensor,acquired_at,data_path,metadata_json,created_at) VALUES ('east-scene','unassigned','field-1','test',datetime('now'),'fixture','{}',datetime('now'))").execute(&pool).await?;
+    for (key, field, farm) in [
+        ("east-product", Some("field-1"), None),
+        ("west-product", None, Some("farm")),
+        ("unassigned", None, None),
+    ] {
+        sqlx::query("INSERT INTO catalog_products(product_id,level,kind,algorithm_id,algorithm_version,parameters_json,parameters_hash,field_id,farm_id,bbox_min_x,bbox_min_y,bbox_max_x,bbox_max_y,temporal_start,temporal_end,created_at) VALUES (?, 'l2','ndvi','fixture','1','{}',?,?,?,0,0,1,1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',datetime('now'))")
+        .bind(key).bind(key).bind(field).bind(farm).execute(&pool).await?;
+    }
+    pool.close().await;
+    let app = open(&config).await?;
+    for (org, key) in [("east", "east-product"), ("west", "west-product")] {
+        let rows = call(&app, "GET", "/api/catalog/products", org, Value::Null, 200).await?;
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["product_id"], key);
+        for method in ["GET", "POST"] {
+            let items = call(&app, method, "/api/stac/search", org, json!({}), 200).await?;
+            assert_eq!(items["features"].as_array().unwrap().len(), 1);
+            assert_eq!(items["features"][0]["id"], key);
+        }
+    }
+    let scenes = call(&app, "GET", "/api/scenes", "east", Value::Null, 200).await?;
+    assert_eq!(scenes[0]["scene_id"], "east-scene");
+    assert_eq!(
+        call(&app, "GET", "/api/scenes", "west", Value::Null, 200).await?,
+        json!([])
+    );
+    for path in [
+        "/api/scenes/east-scene",
+        "/api/scenes/east-scene/audit",
+        "/api/scenes/east-scene/annotations",
+        "/api/fields/field-1/scenes",
+        "/api/fields/field-1/scene-change-advisories",
+        "/api/catalog/products/east-product",
+        "/api/stac/collections/ndvi/items/east-product",
+        "/api/catalog/products/east-product/tiles/0/0/0.png",
+        "/api/fields/field-1/timeseries?metric=sat.ndvi.mean",
+        "/api/fields/field-1/timeseries/summary?metric=sat.ndvi.mean",
+        "/api/fields/field-1/timeseries/metrics",
+    ] {
+        call(&app, "GET", path, "west", Value::Null, 404).await?;
+        call(&app, "GET", path, "", Value::Null, 401).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn monitoring_sources_are_bound_to_the_signed_in_field_owner() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut config = fixture(&tmp).await?;
+    config.security.require_session = true;
+    let app = open(&config).await?;
+    let device = json!({"org_id":"west","field_id":"field-1","device_id":"probe","sensor_type":"soil_moisture","position":{"latitude":0.3,"longitude":0.3,"crs":"EPSG:4326"},"calibration_profile_ref":"fixture"});
+    let devices = "/api/soil-iot/devices";
+    call(&app, "POST", devices, "west", device.clone(), 404).await?;
+    let saved = call(&app, "POST", devices, "east", device, 200).await?;
+    assert_eq!(saved["org_id"], "east");
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/soil-iot/devices?org_id=east",
+            "west",
+            Value::Null,
+            200
+        )
+        .await?,
+        json!([])
+    );
+    call(
+        &app,
+        "GET",
+        "/api/soil-iot/devices/probe/config-pushes",
+        "west",
+        Value::Null,
+        404,
+    )
+    .await?;
+    for entity in [
+        "field:field-1",
+        "field:field-1:zone:zone:test",
+        "device:probe",
+    ] {
+        let url = format!("/api/time-series/points?entity_ref={entity}");
+        call(&app, "GET", &url, "east", Value::Null, 200).await?;
+        call(&app, "GET", &url, "west", Value::Null, 404).await?;
+    }
+    let weather = json!({"field_id":"field-1","provider":"sample","latitude":0.3,"longitude":0.3});
+    call(
+        &app,
+        "POST",
+        "/api/weather/forecasts/pull",
+        "west",
+        weather.clone(),
+        404,
+    )
+    .await?;
+    call(
+        &app,
+        "POST",
+        "/api/weather/forecasts/pull",
+        "east",
+        weather,
+        422,
+    )
+    .await?;
+    call(
+        &app,
+        "POST",
+        "/api/satellite/derive",
+        "west",
+        json!({"field_id":"field-1","aoi":[0,0,1,1],"index":"ndvi"}),
+        404,
+    )
+    .await?;
+    for path in [
+        "/api/weather/forecasts",
+        "/api/weather/fetch-failures",
+        "/api/water-management/moisture-readings",
+        "/api/water-management/moisture-reading-rejections",
+    ] {
+        assert_eq!(
+            call(&app, "GET", path, "west", Value::Null, 200).await?,
+            json!([])
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn job_lists_and_retries_respect_field_ownership() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut config = fixture(&tmp).await?;
+    config.security.require_session = true;
+    let pool = db::connect_pool(&config).await?;
+    sqlx::query("INSERT INTO pipeline_jobs(job_id,job_key,kind,field_id,payload_json,status,run_after,created_at,updated_at)
+    VALUES ('job','key','discover','field-1','{}','dead',datetime('now'),datetime('now'),datetime('now'))").execute(&pool).await?;
+    pool.close().await;
+    let app = open(&config).await?;
+    let jobs = "/api/pipeline/jobs";
+    assert_eq!(
+        call(&app, "GET", jobs, "west", Value::Null, 200).await?["jobs"],
+        json!([])
+    );
+    let path = "/api/pipeline/jobs/job";
+    call(&app, "GET", path, "west", Value::Null, 404).await?;
+    call(
+        &app,
+        "POST",
+        "/api/pipeline/jobs/job/retry",
+        "west",
+        Value::Null,
+        404,
+    )
+    .await?;
+    assert_eq!(
+        call(&app, "GET", path, "east", Value::Null, 200).await?["status"],
+        "dead"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn raw_catalog_publication_requires_a_trusted_producer() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut config = fixture(&tmp).await?;
+    config.security.require_session = true;
+    let app = open(&config).await?;
+    let draft = json!({
+        "level": "l2", "kind":"ndvi", "algorithm_id":"ndvi.compute",
+        "algorithm_version":"1.0.0", "parameters":{}, "inputs":[],
+        "scope":{"field_id":"field-1","temporal_start":"2026-01-01T00:00:00Z","temporal_end":"2026-01-01T00:00:00Z"}
+    });
+    // A portal login does not confer permission to publish arbitrary artifacts,
+    // even for the owner of the field.
+    for org in ["west", "east"] {
+        call(
+            &app,
+            "POST",
+            "/api/catalog/products",
+            org,
+            draft.clone(),
+            403,
+        )
+        .await?;
+    }
+    let pool = db::connect_pool(&config).await?;
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM catalog_products")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(count, 0);
     Ok(())
 }

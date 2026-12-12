@@ -1,3 +1,4 @@
+import { changeTileTemplate } from "../../web/gis/client.mjs";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState, useMemo, useRef } from "react";
 import { ZoneExports, ZoneSummary, coverage } from "./Zone";
@@ -268,11 +269,11 @@ function Workspace({ field }: { field: Field }) {
             swipe={swipe ? a.product_id : undefined}
             change={
               heat
-                ? "/api/portal/fields/" +
-                  [field.field_id, "change", current.product_id, a.product_id]
-                    .map(encodeURIComponent)
-                    .join("/") +
-                  "/{z}/{x}/{y}.png"
+                ? changeTileTemplate(
+                    field.field_id,
+                    current.product_id,
+                    a.product_id,
+                  )
                 : undefined
             }
             opacity={opacity}

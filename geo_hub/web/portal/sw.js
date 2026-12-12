@@ -11,9 +11,10 @@
 // - There is intentionally NO background sync: mutations made while offline
 //   are not queued or replayed. The user must retry once back online.
 
-const CACHE_VERSION = "agbot-portal-v11";
+const CACHE_VERSION = "agbot-portal-v12";
 
 const PRECACHE_URLS = [
+  "/workspace/gis/client.mjs",
   "/portal/",
   "/portal/index.html",
   "/portal/manifest.json",
@@ -68,6 +69,7 @@ function isStaticAsset(url) {
   return (
     url.origin === self.location.origin &&
     (url.pathname.startsWith("/portal/") ||
+      url.pathname === "/workspace/gis/client.mjs" ||
       url.pathname.startsWith("/workspace/vendor/leaflet/"))
   );
 }

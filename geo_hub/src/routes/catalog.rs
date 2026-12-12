@@ -106,6 +106,15 @@ pub async fn register_catalog_product(
     State(state): State<AppState>,
     Json(draft): Json<shared::product_graph::ProductRecordDraft>,
 ) -> AppResult<Json<serde_json::Value>> {
+    // Raw drafts can name server-side assets and lineage. Portal sessions
+    // authorize neither, even when the caller owns the target field.
+    if state.config.security.require_session
+        || state.config.runtime_mode == crate::config::HubRuntimeMode::Live
+    {
+        return Err(AppError::Forbidden(
+            "Raw publication requires a trusted catalog import.".into(),
+        ));
+    }
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let product_id = crate::catalog::register_product(&state.pool, &draft, &now)
         .await
@@ -116,11 +125,12 @@ pub async fn register_catalog_product(
 /// The catalog read API behind the workspace: list products by
 /// field/season/level/kind/scene/source/time/bbox.
 pub async fn list_catalog_products(
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
     Query(query): Query<CatalogProductsQuery>,
 ) -> AppResult<Json<Vec<crate::catalog::RegisteredProduct>>> {
     let filter = query.into_filter()?;
-    let products = crate::catalog::list_products(&state.pool, &filter)
+    let products = crate::catalog::list_visible_products(&state.pool, &filter, identity.org_id())
         .await
         .map_err(catalog_error)?;
     Ok(Json(products))
@@ -195,10 +205,11 @@ pub async fn list_catalog_sources(
 
 /// Fetch a single catalog product by id.
 pub async fn get_catalog_product(
+    identity: super::portal::OptionalPortalIdentity,
     Path(product_id): Path<String>,
     State(state): State<AppState>,
 ) -> AppResult<Json<crate::catalog::RegisteredProduct>> {
-    let product = crate::catalog::get_product(&state.pool, &product_id)
+    let product = crate::catalog::get_visible_product(&state.pool, &product_id, identity.org_id())
         .await
         .map_err(catalog_error)?
         .ok_or(AppError::NotFound)?;

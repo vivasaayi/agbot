@@ -153,7 +153,7 @@ async function main() {
     await page.waitForURL('**/#/login');
     assert.equal(await page.evaluate(() => localStorage.getItem('agbot_portal_token')), null);
     assert.deepEqual(errors,[],'no uncaught browser exceptions');
-    console.log(JSON.stringify({status:'passed',field_id:fieldId,tests:['login','cancel','GeoJSON import and holes rejection','map drawing','mobile layout','atomic field setup','scouting persistence after reload','field pin to NDVI history','existing farm selection','revoked session redirect']},null,2));
+    console.log(JSON.stringify({status:'passed',field_id:fieldId,farm_id:saved.field.farm_id,tests:['login','cancel','GeoJSON import and holes rejection','map drawing','mobile layout','atomic field setup','scouting persistence after reload','field pin to NDVI history','existing farm selection','revoked session redirect']},null,2));
   } finally {
     if (fieldId) console.log(`Disposable test field retained: ${fieldId}`);
     await browser.close();

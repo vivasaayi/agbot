@@ -62,9 +62,10 @@ pub async fn stac_conformance() -> Json<serde_json::Value> {
 
 /// `GET /api/stac/collections` — list collections derived from the catalog.
 pub async fn stac_list_collections(
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
 ) -> StacResult<Json<serde_json::Value>> {
-    let summaries = stac_catalog::collection_summaries(&state.pool).await?;
+    let summaries = stac_catalog::collection_summaries(&state.pool, identity.org_id()).await?;
     let collections: Vec<StacCollection> = summaries
         .iter()
         .map(stac_catalog::summary_to_collection)
@@ -81,9 +82,10 @@ pub async fn stac_list_collections(
 /// `GET /api/stac/collections/:collection_id`.
 pub async fn stac_get_collection(
     Path(collection_id): Path<String>,
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
 ) -> StacResult<Json<StacCollection>> {
-    let summaries = stac_catalog::collection_summaries(&state.pool).await?;
+    let summaries = stac_catalog::collection_summaries(&state.pool, identity.org_id()).await?;
     let summary = summaries
         .iter()
         .find(|s| s.id == collection_id)
@@ -131,6 +133,7 @@ fn feature_collection(
 pub async fn stac_list_collection_items(
     Path(collection_id): Path<String>,
     Query(query): Query<ItemsQuery>,
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
 ) -> StacResult<Json<StacFeatureCollection>> {
     let limit = clamp_limit(query.limit);
@@ -141,7 +144,7 @@ pub async fn stac_list_collection_items(
         offset,
         ..Default::default()
     };
-    let page = stac_catalog::search(&state.pool, &request).await?;
+    let page = stac_catalog::search(&state.pool, &request, identity.org_id()).await?;
     let base = format!("{STAC_API_ROOT}/collections/{collection_id}/items");
     let next_link = page
         .next_offset
@@ -152,9 +155,11 @@ pub async fn stac_list_collection_items(
 /// `GET /api/stac/collections/:collection_id/items/:item_id`.
 pub async fn stac_get_collection_item(
     Path((collection_id, item_id)): Path<(String, String)>,
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
 ) -> StacResult<Json<StacItem>> {
-    let item = stac_catalog::get_item(&state.pool, &collection_id, &item_id).await?;
+    let item =
+        stac_catalog::get_item(&state.pool, identity.org_id(), &collection_id, &item_id).await?;
     Ok(Json(item))
 }
 
@@ -226,11 +231,12 @@ fn build_request(
 }
 
 async fn run_search(
+    identity: super::portal::OptionalPortalIdentity,
     state: &AppState,
     request: SearchRequest,
     next_link: impl Fn(usize) -> StacLink,
 ) -> StacResult<Json<StacFeatureCollection>> {
-    let page = stac_catalog::search(&state.pool, &request).await?;
+    let page = stac_catalog::search(&state.pool, &request, identity.org_id()).await?;
     let next = page.next_offset.map(next_link);
     Ok(Json(feature_collection(
         page,
@@ -242,6 +248,7 @@ async fn run_search(
 /// `GET /api/stac/search`.
 pub async fn stac_search_get(
     Query(query): Query<SearchGetQuery>,
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
 ) -> StacResult<Json<StacFeatureCollection>> {
     let bbox = match query
@@ -292,7 +299,7 @@ pub async fn stac_search_get(
         params.push(format!("datetime={datetime}"));
     }
     params.push(format!("limit={limit}"));
-    run_search(&state, request, move |next| {
+    run_search(identity, &state, request, move |next| {
         StacLink::geojson(
             "next",
             format!("{STAC_API_ROOT}/search?{}&token={next}", params.join("&")),
@@ -303,6 +310,7 @@ pub async fn stac_search_get(
 
 /// `POST /api/stac/search`.
 pub async fn stac_search_post(
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
     Json(body): Json<SearchPostBody>,
 ) -> StacResult<Json<StacFeatureCollection>> {
@@ -314,7 +322,7 @@ pub async fn stac_search_post(
         body.limit,
         body.token,
     )?;
-    run_search(&state, request, |next| {
+    run_search(identity, &state, request, |next| {
         let mut link = StacLink::geojson("next", format!("{STAC_API_ROOT}/search"));
         link.method = Some("POST".to_string());
         link.body = Some(serde_json::json!({ "token": next.to_string() }));

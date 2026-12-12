@@ -102,8 +102,15 @@ export function position(rows: Observation[], row: Observation) {
     span = Date.parse(rows.at(-1)!.acquired_at) - start;
   return span ? (Date.parse(row.acquired_at) - start) / span : 0.5;
 }
-export function headers() {
-  const token = localStorage.getItem("agbot_portal_token");
+export function portalToken() {
+  try {
+    return localStorage.getItem("agbot_portal_token");
+  } catch {
+    return null;
+  }
+}
+function headers() {
+  const token = portalToken();
   return token
     ? { Authorization: "Bearer " + token }
     : ({} as Record<string, string>);

@@ -32,7 +32,23 @@ async fn mapped_scan_registers_with_complete_source_lineage() -> Result<()> {
     };
     config.ensure_data_dirs()?;
     let pool = db::connect_pool(&config).await?;
-    let result = catalog::register_sidecar_dir(&pool, &output, "2026-01-01T00:00:00Z").await?;
+    sqlx::query("INSERT INTO farms(farm_id,owner,name,created_at) VALUES ('farm-a','east','East',datetime('now')),('farm-b','west','West',datetime('now'))").execute(&pool).await?;
+    let register = |farm| {
+        catalog::register_sidecars_for_farm(&pool, &output, "2026-01-01T00:00:00Z", Some(farm))
+    };
+    assert!(register("missing").await.is_err());
+    let result = register("farm-a").await?;
+    assert_eq!(register("farm-b").await?.failed.len(), 2);
+    for id in &result.registered {
+        assert_eq!(
+            catalog::get_product(&pool, id)
+                .await?
+                .unwrap()
+                .farm_id
+                .as_deref(),
+            Some("farm-a")
+        );
+    }
     assert!(result.failed.is_empty(), "{:?}", result.failed);
     assert_eq!(result.registered.len(), 2);
     let edges: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM catalog_product_inputs i JOIN catalog_products p ON p.product_id=i.input_product_id WHERE p.level='l0'")

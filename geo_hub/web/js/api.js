@@ -8,15 +8,8 @@
 // Same-origin base URL: the workspace is served by geo_hub itself.
 const BASE_URL = "";
 
-// Never forward a portal session to third-party map or asset servers.
-export function apiAuthorization(url, origin, token) {
-  if (!token) return undefined;
-  try {
-    const target = new URL(url, origin);
-    if (target.origin === origin && target.pathname.startsWith('/api/')) return `Bearer ${token}`;
-  } catch (_) { /* Invalid URLs are handled by the caller. */ }
-  return undefined;
-}
+import { catalogTileTemplate } from "../gis/client.mjs";
+export { apiAuthorization } from "../gis/client.mjs";
 
 /**
  * Endpoints used by the workspace. Every backend path lives here as a string
@@ -64,7 +57,7 @@ export const endpoints = {
  * composite). Leaflet fills the `{z}/{x}/{y}` placeholders per tile request.
  */
 export function catalogProductTilesUrlTemplate(productId) {
-  return `/api/catalog/products/${encodeURIComponent(productId)}/tiles/{z}/{x}/{y}.png`;
+  return catalogTileTemplate(productId);
 }
 
 /** A field's multi-source metric time-series (requires `metric`). */

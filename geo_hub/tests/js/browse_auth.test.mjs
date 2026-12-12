@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const source = await readFile(new URL('../../web/js/api.js', import.meta.url), 'utf8');
+const sdk = new URL('../../web/gis/client.mjs', import.meta.url).href;
+const source = (await readFile(new URL('../../web/js/api.js', import.meta.url), 'utf8')).replaceAll('../gis/client.mjs',sdk);
 const { apiAuthorization } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 
 test('sessions are sent only to same-origin API URLs', () => {

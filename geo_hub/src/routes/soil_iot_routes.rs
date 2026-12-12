@@ -11,9 +11,14 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 
 pub async fn register_soil_iot_device(
+    identity: portal::OptionalPortalIdentity,
     State(state): State<AppState>,
-    Json(request): Json<RegisterSoilDeviceRequest>,
+    Json(mut request): Json<RegisterSoilDeviceRequest>,
 ) -> AppResult<Json<SoilDeviceRecord>> {
+    if let Some(org) = identity.org_id() {
+        portal::owned_field(&state, org, request.field_id.trim()).await?;
+        request.org_id = org.to_owned();
+    }
     let record = build_soil_device_record(
         request,
         Uuid::new_v4().to_string(),
@@ -27,10 +32,11 @@ pub async fn register_soil_iot_device(
 }
 
 pub async fn list_soil_iot_devices(
+    identity: portal::OptionalPortalIdentity,
     Query(query): Query<SoilDeviceListQuery>,
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<SoilDeviceRecord>>> {
-    let org_id = normalize_optional_text(query.org_id);
+    let org_id = identity.org_filter(normalize_optional_text(query.org_id));
     let field_id = normalize_optional_text(query.field_id);
     let zone_id = normalize_optional_text(query.zone_id);
     let status = normalize_optional_text(query.status)
@@ -46,6 +52,7 @@ pub async fn list_soil_iot_devices(
           AND (?2 IS NULL OR field_id = ?2)
           AND (?3 IS NULL OR zone_id = ?3)
           AND (?4 IS NULL OR status = ?4)
+          AND (?5 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=?5))
         ORDER BY updated_at DESC, device_id ASC
         "#,
     )
@@ -53,6 +60,7 @@ pub async fn list_soil_iot_devices(
     .bind(field_id)
     .bind(zone_id)
     .bind(status)
+    .bind(identity.org_id())
     .fetch_all(&state.pool)
     .await
     .map_err(Error::from)?;
@@ -148,9 +156,13 @@ pub async fn update_soil_iot_config_push_status(
 }
 
 pub async fn ingest_soil_iot_reading(
+    identity: portal::OptionalPortalIdentity,
     State(state): State<AppState>,
     Json(request): Json<GatewayReadingRecord>,
 ) -> AppResult<Json<GeolocatedSoilReading>> {
+    if let Some(org) = identity.org_id() {
+        crate::security::owned_device(&state, org, &request.device_id).await?;
+    }
     let device = load_soil_iot_device(&state, &request.device_id)
         .await?
         .ok_or_else(|| {
@@ -166,6 +178,7 @@ pub async fn ingest_soil_iot_reading(
 }
 
 pub async fn ingest_soil_moisture_reading(
+    identity: portal::OptionalPortalIdentity,
     State(state): State<AppState>,
     Json(request): Json<SoilMoistureReadingRequest>,
 ) -> AppResult<Response> {
@@ -183,6 +196,9 @@ pub async fn ingest_soil_moisture_reading(
         }
     };
 
+    if let Some(org) = identity.org_id() {
+        portal::owned_field(&state, org, &field_id).await?;
+    }
     let Some(field) = load_field(&state, &field_id).await? else {
         return reject_soil_moisture_reading(
             &state,
@@ -218,6 +234,7 @@ pub async fn ingest_soil_moisture_reading(
 }
 
 pub async fn list_soil_moisture_readings(
+    identity: portal::OptionalPortalIdentity,
     Query(query): Query<SoilMoistureReadingListQuery>,
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<SoilMoistureReadingRecord>>> {
@@ -235,6 +252,7 @@ pub async fn list_soil_moisture_readings(
           AND (?3 IS NULL OR source = ?3)
           AND (?4 IS NULL OR captured_at >= ?4)
           AND (?5 IS NULL OR captured_at <= ?5)
+          AND (?6 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=?6))
         ORDER BY captured_at ASC, reading_id ASC
         "#,
     )
@@ -243,6 +261,7 @@ pub async fn list_soil_moisture_readings(
     .bind(source)
     .bind(start)
     .bind(end)
+    .bind(identity.org_id())
     .fetch_all(&state.pool)
     .await
     .map_err(Error::from)?;
@@ -254,6 +273,7 @@ pub async fn list_soil_moisture_readings(
 }
 
 pub async fn list_soil_moisture_rejections(
+    identity: portal::OptionalPortalIdentity,
     Query(query): Query<SoilMoistureRejectionListQuery>,
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<SoilMoistureRejectionRecord>>> {
@@ -269,13 +289,14 @@ pub async fn list_soil_moisture_rejections(
           AND (?2 IS NULL OR reason = ?2)
           AND (?3 IS NULL OR rejected_at >= ?3)
           AND (?4 IS NULL OR rejected_at <= ?4)
+          AND (?5 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=?5))
         ORDER BY rejected_at ASC, rejection_id ASC
         "#,
     )
     .bind(field_id)
     .bind(reason)
     .bind(start)
-    .bind(end)
+    .bind(end).bind(identity.org_id())
     .fetch_all(&state.pool)
     .await
     .map_err(Error::from)?;

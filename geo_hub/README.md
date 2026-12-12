@@ -10,6 +10,21 @@ Axum service for ingesting scene metadata and serving geospatial products to cli
 - ✅ File-backed serving from `data_root/scenes/<scene_id>/products/<kind>/`
 - ✅ Fallback generation for supported derived products (currently `ndvi`)
 
+## GIS architecture
+
+See the [architecture review](../docs/reviews/gis-architecture.md) for client
+and service boundaries, remaining release gates and the storage transition.
+
+Raw `POST /api/catalog/products` is limited to unlocked local or simulation
+servers. Live and session-required deployments reject raw drafts with HTTP 403
+after authentication. For new unscoped sidecars, a trusted operator can run
+`geo_hub catalog register <dir> --farm-id <existing-farm-id>`.
+The importer rejects missing farms, explicit field assignments and conflicting
+farm assignments. Content IDs stay unchanged. Reimporting an existing product
+cannot move it to a new owner. Audit previously imported unassigned records
+separately. The original command without a farm retains the producer scope.
+Signed-in users can see products belonging to their fields or farms.
+
 ## Running
 
 From the repository root, use Node 24 and the appliance Rust toolchain (1.93.1).

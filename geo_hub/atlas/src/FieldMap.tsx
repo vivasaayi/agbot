@@ -1,7 +1,11 @@
+import {
+  catalogTileTemplate,
+  apiAuthorization,
+} from "../../web/gis/client.mjs";
 import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { geometry, headers, type Point } from "./history";
+import { geometry, portalToken, type Point } from "./history";
 
 type Props = {
   boundary: unknown;
@@ -48,8 +52,17 @@ export function FieldMap({
         dragRotate: false,
         touchPitch: false,
         transformRequest(url) {
-          if (new URL(url, location.href).origin === location.origin)
-            return { url, headers: headers(), credentials: "same-origin" };
+          const authorization = apiAuthorization(
+            url,
+            location.origin,
+            portalToken(),
+          );
+          if (authorization)
+            return {
+              url,
+              headers: { Authorization: authorization },
+              credentials: "same-origin",
+            };
           return { url };
         },
       });
@@ -141,12 +154,7 @@ export function FieldMap({
   useEffect(() => {
     if (!map || !product || !boundsRef.current) return;
     setProblem("");
-    const url = change
-      ? location.origin + change
-      : location.origin +
-        "/api/catalog/products/" +
-        encodeURIComponent(product) +
-        "/tiles/{z}/{x}/{y}.png";
+    const url = location.origin + (change ?? catalogTileTemplate(product));
     map.addSource("imagery", {
       type: "raster",
       tiles: [url],

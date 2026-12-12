@@ -1,7 +1,7 @@
 //! Global request-security middleware for the geo_hub HTTP surface.
 //!
-//! Two optional, config-gated concerns, both off by default so local/dev/test
-//! runs are unaffected:
+//! Authenticated resource requests are scoped even in unlocked mode.
+//! Anonymous development requests remain available when the gate is off.
 //!
 //! - **Require-session gate** (`security.require_session`): rejects anonymous
 //!   callers on the `/api/*` surface with 401. A short allowlist keeps the
@@ -18,10 +18,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use axum::{
-    extract::{ConnectInfo, Request, State},
+    extract::{ConnectInfo, MatchedPath, Path, Request, State},
     http::{header, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
+    RequestExt,
 };
 
 use crate::browser_auth::{browser_session, same_origin, session_token};
@@ -83,21 +84,109 @@ pub async fn require_session_mw(
         return AppError::Forbidden("browser request must be same-origin".into()).into_response();
     }
 
-    if !state.config.security.require_session || is_public_path(request.uri().path()) {
+    if is_public_path(request.uri().path()) {
         return next.run(request).await;
     }
-
-    // Copy the token out before handing `request` to `next.run`, which consumes
-    // it (and therefore the borrow of its headers).
-    let token = match session_token(request.headers()) {
-        Some(token) => token.to_string(),
-        None => return AppError::Unauthorized.into_response(),
-    };
-
-    match resolve_portal_session(&state, &token).await {
-        Ok(_identity) => next.run(request).await,
-        Err(err) => err.into_response(),
+    // Route parameters have already been matched by Axum. Use decoded IDs,
+    // including both IDs on reassignment routes, before invoking any handler.
+    let scoped = request
+        .extensions()
+        .get::<MatchedPath>()
+        .is_some_and(|path| {
+            let pattern = path.as_str();
+            !pattern.starts_with("/api/portal/")
+                && pattern.split('/').any(|s| {
+                    matches!(
+                        s,
+                        ":scene_id"
+                            | ":farm_id"
+                            | ":field_id"
+                            | ":device_id"
+                            | ":job_id"
+                            | ":subscription_id"
+                            | ":backfill_id"
+                    )
+                })
+        });
+    let token = session_token(request.headers());
+    if !state.config.security.require_session && (!scoped || token.is_none()) {
+        return next.run(request).await;
     }
+    let Some(token) = token else {
+        return AppError::Unauthorized.into_response();
+    };
+    let identity = match resolve_portal_session(&state, token).await {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let mut request = request;
+    if scoped {
+        let Path(params) = match request
+            .extract_parts::<Path<HashMap<String, String>>>()
+            .await
+        {
+            Ok(p) => p,
+            Err(e) => return e.into_response(),
+        };
+        if let Err(err) = authorize_resources(&state, &identity.org_id, &params).await {
+            return err.into_response();
+        }
+    }
+    request.extensions_mut().insert(identity);
+    next.run(request).await
+}
+
+async fn authorize_resources(
+    state: &AppState,
+    org: &str,
+    params: &HashMap<String, String>,
+) -> Result<(), AppError> {
+    if let Some(id) = params.get("device_id") {
+        owned_device(state, org, id).await?;
+    }
+    for (key, sql) in [
+        ("job_id","SELECT 1 FROM pipeline_jobs j JOIN fields f ON j.field_id=f.field_id WHERE j.job_id=?1 AND f.owner=?2"),
+        ("subscription_id","SELECT 1 FROM satellite_subscriptions s JOIN fields f ON s.field_id=f.field_id WHERE s.subscription_id=?1 AND f.owner=?2"),
+        ("backfill_id","SELECT 1 FROM backfill_runs b JOIN fields f ON b.field_id=f.field_id WHERE b.backfill_id=?1 AND f.owner=?2"),
+        (
+            "farm_id",
+            "SELECT 1 FROM farms WHERE farm_id=?1 AND owner=?2",
+        ),
+        (
+            "field_id",
+            "SELECT 1 FROM fields WHERE field_id=?1 AND owner=?2",
+        ),
+        (
+            "scene_id",
+            "SELECT 1 FROM scenes s LEFT JOIN fields f ON f.field_id=s.field_id
+         WHERE s.scene_id=?1 AND CASE WHEN s.field_id IS NULL THEN s.owner ELSE f.owner END=?2",
+        ),
+    ] {
+        if let Some(id) = params.get(key) {
+            sqlx::query(sql)
+                .bind(id)
+                .bind(org)
+                .fetch_optional(&state.pool)
+                .await
+                .map_err(anyhow::Error::from)?
+                .ok_or(AppError::NotFound)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn owned_device(state: &AppState, org: &str, id: &str) -> Result<(), AppError> {
+    sqlx::query(
+        "SELECT 1 FROM soil_iot_devices d JOIN fields f ON f.field_id=d.field_id
+        WHERE d.device_id=?1 AND d.org_id=?2 AND f.owner=?2",
+    )
+    .bind(id)
+    .bind(org)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(anyhow::Error::from)?
+    .ok_or(AppError::NotFound)?;
+    Ok(())
 }
 
 /// Per-IP fixed-window rate limiter. Each client IP may make at most `max`

@@ -35,7 +35,7 @@ case "${1:-}" in
         return 1
       }
     }
-    for path in /health /portal /workspace /browse /workspace/atlas/ /workspace/explorer/{app.js,archive.mjs,chart.js,style.css}; do
+    for path in /health /portal /workspace /browse /workspace/atlas/ /workspace/gis/client.mjs /workspace/explorer/{app.js,archive.mjs,chart.js,style.css}; do
       fetch "$path" >/dev/null
     done
     home=$(fetch /)

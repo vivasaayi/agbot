@@ -83,11 +83,17 @@ async fn main() -> anyhow::Result<()> {
             );
             serve(config, pool).await
         }
-        [cmd, sub, dir] if cmd == "catalog" && sub == "register" => {
+        [cmd, sub, dir, rest @ ..] if cmd == "catalog" && sub == "register" => {
+            let farm = match rest {
+                [] => None,
+                [flag, id] if flag == "--farm-id" && !id.trim().is_empty() => Some(id.as_str()),
+                _ => bail!("usage: geo_hub catalog register <dir> [--farm-id <id>]"),
+            };
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-            let report = catalog::register_sidecar_dir(&pool, std::path::Path::new(dir), &now)
-                .await
-                .context("failed to register sidecar directory")?;
+            let report =
+                catalog::register_sidecars_for_farm(&pool, std::path::Path::new(dir), &now, farm)
+                    .await
+                    .context("failed to register sidecar directory")?;
             println!(
                 "registered {} product(s), {} failed",
                 report.registered.len(),
@@ -126,7 +132,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         _ => {
-            bail!("usage: geo_hub [catalog register <dir> | sen2cor run <input.SAFE> [output_dir] | backup <dest.db> | restore <src.db>]")
+            bail!("usage: geo_hub [catalog register <dir> [--farm-id <id>] | sen2cor run <input.SAFE> [output_dir] | backup <dest.db> | restore <src.db>]")
         }
     }
 }

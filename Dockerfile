@@ -95,6 +95,7 @@ WORKDIR /app/geo_hub/atlas
 COPY geo_hub/atlas/package*.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY geo_hub/atlas/ ./
+COPY geo_hub/web/gis/ /app/geo_hub/web/gis/
 RUN npm test && npm run build
 
 FROM builder-base AS appliance-builder

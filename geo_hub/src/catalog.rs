@@ -27,6 +27,8 @@ use thiserror::Error;
 /// Failure modes of catalog registration and lookup.
 #[derive(Debug, Error)]
 pub enum CatalogError {
+    #[error("unknown catalog import farm: {0}")]
+    UnknownFarm(String),
     #[error("input product {product_id} (role {role}) is not registered")]
     InputNotFound { product_id: String, role: String },
     #[error("quality mask {product_id} must be registered before the product that references it")]
@@ -341,7 +343,27 @@ pub async fn get_product(
     pool: &DbPool,
     product_id: &str,
 ) -> Result<Option<RegisteredProduct>, CatalogError> {
-    let row = sqlx::query("SELECT * FROM catalog_products WHERE product_id = ?")
+    get_visible_product(pool, product_id, None).await
+}
+
+// SQL alias p always denotes a catalog product. Apply before aggregation,
+// ordering and paging. Only trusted in-process jobs and unlocked local
+// requests may read unassigned products. A field takes precedence over farm.
+pub(crate) const VISIBLE_PRODUCT: &str = "(? IS NULL OR
+ EXISTS (SELECT 1 FROM fields f WHERE f.field_id=p.field_id AND f.owner=?) OR
+ (p.field_id IS NULL AND EXISTS (SELECT 1 FROM farms a WHERE a.farm_id=p.farm_id AND a.owner=?)))";
+
+pub(crate) async fn get_visible_product(
+    pool: &DbPool,
+    product_id: &str,
+    org: Option<&str>,
+) -> Result<Option<RegisteredProduct>, CatalogError> {
+    let sql =
+        format!("SELECT p.* FROM catalog_products p WHERE {VISIBLE_PRODUCT} AND p.product_id=?");
+    let row = sqlx::query(&sql)
+        .bind(org)
+        .bind(org)
+        .bind(org)
         .bind(product_id)
         .fetch_optional(pool)
         .await?;
@@ -353,7 +375,15 @@ pub async fn list_products(
     pool: &DbPool,
     filter: &ProductFilter,
 ) -> Result<Vec<RegisteredProduct>, CatalogError> {
-    let mut sql = String::from("SELECT * FROM catalog_products WHERE 1 = 1");
+    list_visible_products(pool, filter, None).await
+}
+
+pub(crate) async fn list_visible_products(
+    pool: &DbPool,
+    filter: &ProductFilter,
+    org: Option<&str>,
+) -> Result<Vec<RegisteredProduct>, CatalogError> {
+    let mut sql = format!("SELECT p.* FROM catalog_products p WHERE {VISIBLE_PRODUCT}");
     // Bind values are appended in the same order the placeholders are pushed.
     if filter.farm_id.is_some() {
         sql.push_str(" AND farm_id = ?");
@@ -394,7 +424,7 @@ pub async fn list_products(
     }
     sql.push_str(" ORDER BY created_at DESC, product_id ASC");
 
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(&sql).bind(org).bind(org).bind(org);
     if let Some(v) = &filter.farm_id {
         query = query.bind(v);
     }
@@ -477,8 +507,7 @@ pub async fn supersede_product(
 /// downstream fan-out), so low-quality data does not propagate.
 pub const STATUS_FAILED_QA: &str = "failed_qa";
 
-/// QA-gate policy: the minimum acceptable product confidence. `0` accepts
-/// everything (gate disabled).
+/// Zero disables the minimum threshold. Supplied scores must still be probabilities.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct QaPolicy {
     pub min_confidence: f64,
@@ -496,6 +525,9 @@ pub enum QaVerdict {
 /// not enter automated downstream decisions.
 pub fn qa_verdict(confidence: Option<f64>, policy: &QaPolicy) -> QaVerdict {
     match confidence {
+        Some(score) if !(0.0..=1.0).contains(&score) => QaVerdict::Quarantine {
+            reason: "confidence must be finite and between zero and one".into(),
+        },
         None if policy.min_confidence > 0.0 => QaVerdict::Quarantine {
             reason: "confidence is unknown".to_string(),
         },
@@ -686,12 +718,44 @@ pub async fn register_sidecar_dir(
     dir: &std::path::Path,
     created_at: &str,
 ) -> Result<CatalogRegisterReport, CatalogError> {
+    register_sidecars_for_farm(pool, dir, created_at, None).await
+}
+
+/// Trusted operator import. Bind unscoped captures to an existing farm,
+/// preserving producer IDs and refusing to reassign an existing product.
+pub async fn register_sidecars_for_farm(
+    pool: &DbPool,
+    dir: &Path,
+    created_at: &str,
+    farm: Option<&str>,
+) -> Result<CatalogRegisterReport, CatalogError> {
+    if let Some(id) = farm {
+        if sqlx::query("SELECT 1 FROM farms WHERE farm_id=?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+            .is_none()
+        {
+            return Err(CatalogError::UnknownFarm(id.to_string()));
+        }
+    }
     let mut report = CatalogRegisterReport::default();
     let mut pending: Vec<(std::path::PathBuf, ProductRecordDraft)> = Vec::new();
     for path in collect_sidecar_paths(dir).map_err(sqlx::Error::Io)? {
         match std::fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<ProductRecordDraft>(&bytes) {
-                Ok(draft) => pending.push((path, draft)),
+                Ok(mut draft) => {
+                    if let Some(id) = farm {
+                        if draft.scope.farm_id.as_deref().is_some_and(|v| v != id)
+                            || draft.scope.field_id.is_some()
+                        {
+                            report.failed.push((path.display().to_string(),"explicit farm import requires an unscoped or matching farm-only sidecar".into()));
+                            continue;
+                        }
+                        draft.scope.farm_id = Some(id.to_string());
+                    }
+                    pending.push((path, draft));
+                }
                 Err(err) => report
                     .failed
                     .push((path.to_string_lossy().to_string(), format!("parse: {err}"))),
@@ -717,6 +781,18 @@ pub async fn register_sidecar_dir(
         for (path, draft) in std::mem::take(&mut pending) {
             match register_product(pool, &draft, created_at).await {
                 Ok(product_id) => {
+                    if let Some(id) = farm {
+                        let record = get_product(pool, &product_id).await?;
+                        if !record.is_some_and(|r| {
+                            r.farm_id.as_deref() == Some(id) && r.field_id.is_none()
+                        }) {
+                            report.failed.push((
+                                path.display().to_string(),
+                                "existing product belongs to a different scope".into(),
+                            ));
+                            continue;
+                        }
+                    }
                     report.registered.push(product_id);
                     progressed = true;
                 }
@@ -749,6 +825,21 @@ pub async fn register_sidecar_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_confidence_is_never_publishable() {
+        for score in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
+            assert!(matches!(
+                qa_verdict(
+                    Some(score),
+                    &QaPolicy {
+                        min_confidence: 0.25
+                    }
+                ),
+                QaVerdict::Quarantine { .. }
+            ));
+        }
+    }
 
     #[test]
     fn qa_verdict_fails_closed_when_enabled() {
