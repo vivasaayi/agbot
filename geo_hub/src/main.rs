@@ -40,6 +40,7 @@ async fn main() -> anyhow::Result<()> {
         }
         [cmd, src] if cmd == "restore" => {
             geo_hub::backup::restore_database(&config, std::path::Path::new(src))
+                .await
                 .context("restore failed")?;
             println!("restored database from {src}");
             return Ok(());

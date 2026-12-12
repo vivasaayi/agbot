@@ -109,9 +109,15 @@ docker compose -f docker-compose.prod.yml run --rm geo_hub \
 agbot up
 ```
 
-Backup refuses to overwrite an existing destination; restore validates the
-SQLite header before clobbering the live database and clears stale `-wal` /
-`-shm` sidecars.
+Backup refuses to overwrite an existing destination. Restore stages a copy
+next to the target, checks SQLite integrity and required Geo Hub columns, and
+atomically replaces the database. It refuses WAL, SHM or journal sidecars on
+either file. Stop all writers and complete SQLite checkpointing and clean
+shutdown before retrying. Preserve sidecars with the original database.
+Allow free space for the staged copy.
+
+For recovery of both the database and imagery see the
+[offline GIS recovery procedure](gis-recovery.md).
 
 ### Release channels
 

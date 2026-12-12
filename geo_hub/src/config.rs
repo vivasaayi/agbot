@@ -343,6 +343,11 @@ impl Default for HubConfig {
 }
 
 impl HubConfig {
+    /// Live deployments cannot opt out of private API authentication.
+    pub fn requires_session(&self) -> bool {
+        self.security.require_session || self.runtime_mode == HubRuntimeMode::Live
+    }
+
     pub fn load() -> Result<Self> {
         Self::load_with_path(None::<&Path>)
     }

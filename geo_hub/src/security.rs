@@ -69,6 +69,22 @@ pub fn is_public_path(path: &str) -> bool {
         || path.starts_with("/api/admin/")
 }
 
+// These routes accept server-local paths or operate on a global ledger.
+// Use the existing administrator bearer credential, never a portal role.
+fn operator_route(pattern: &str) -> bool {
+    matches!(
+        pattern,
+        "/api/provenance/lineage"
+            | "/api/provenance/audit"
+            | "/api/provenance/audit/:entry_hash"
+            | "/api/terrain/derive"
+            | "/api/landcover/reference/register"
+            | "/api/drought-management/chirps/register"
+            | "/api/water-management/jrc/register"
+            | "/api/water-management/sentinel1/register"
+    ) || (pattern.starts_with("/api/ingest/") && pattern != "/api/ingest/elevation/sources")
+}
+
 /// Require-session middleware. Passes through when the gate is disabled or the
 /// path is public; otherwise demands a valid `Authorization: Bearer <token>`
 /// portal session and rejects with 401 when absent or invalid.
@@ -86,6 +102,22 @@ pub async fn require_session_mw(
 
     if is_public_path(request.uri().path()) {
         return next.run(request).await;
+    }
+    let mut request = request;
+    let protected = state.config.requires_session();
+    if request
+        .extensions()
+        .get::<MatchedPath>()
+        .is_some_and(|p| operator_route(p.as_str()))
+        && (protected || session_token(request.headers()).is_some())
+    {
+        return match request
+            .extract_parts_with_state::<crate::routes::portal::AdminIdentity, _>(&state)
+            .await
+        {
+            Ok(_) => next.run(request).await,
+            Err(err) => err.into_response(),
+        };
     }
     // Route parameters have already been matched by Axum. Use decoded IDs,
     // including both IDs on reassignment routes, before invoking any handler.
@@ -109,7 +141,7 @@ pub async fn require_session_mw(
                 })
         });
     let token = session_token(request.headers());
-    if !state.config.security.require_session && (!scoped || token.is_none()) {
+    if !protected && (!scoped || token.is_none()) {
         return next.run(request).await;
     }
     let Some(token) = token else {
@@ -119,7 +151,6 @@ pub async fn require_session_mw(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let mut request = request;
     if scoped {
         let Path(params) = match request
             .extract_parts::<Path<HashMap<String, String>>>()

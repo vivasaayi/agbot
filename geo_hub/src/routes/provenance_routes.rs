@@ -124,11 +124,24 @@ pub async fn list_provenance_lineage_records(
 }
 
 pub async fn get_provenance_lineage_record(
+    identity: portal::OptionalPortalIdentity,
     Path(artifact_id): Path<String>,
     State(state): State<AppState>,
 ) -> AppResult<Json<LineageRecord>> {
     let artifact_id = normalize_optional_text(Some(artifact_id))
         .ok_or_else(|| AppError::BadRequest("artifact_id is required".to_string()))?;
+    if let Some(org) = identity.org_id() {
+        let trace = crate::provenance_store::trace_for_org(&state.pool, &artifact_id, org)
+            .await
+            .map_err(Error::from)?
+            .ok_or(AppError::NotFound)?;
+        return trace
+            .records
+            .into_iter()
+            .find(|r| r.artifact_id == artifact_id)
+            .map(Json)
+            .ok_or(AppError::NotFound);
+    }
     let row = sqlx::query(
         r#"
         SELECT artifact_id, kind, inputs_json, method, parameters_json, operator, actor_id,
@@ -152,11 +165,19 @@ pub async fn get_provenance_lineage_record(
 /// …): the chain of lineage records down to its L0 sources, plus any gaps.
 /// This is the read API behind the workspace provenance inspector.
 pub async fn get_provenance_trace(
+    identity: portal::OptionalPortalIdentity,
     Path(artifact_id): Path<String>,
     State(state): State<AppState>,
 ) -> AppResult<Json<BackwardProvenanceTrace>> {
     let artifact_id = normalize_optional_text(Some(artifact_id))
         .ok_or_else(|| AppError::BadRequest("artifact_id is required".to_string()))?;
+    if let Some(org) = identity.org_id() {
+        let trace = crate::provenance_store::trace_for_org(&state.pool, &artifact_id, org)
+            .await
+            .map_err(Error::from)?
+            .ok_or(AppError::NotFound)?;
+        return Ok(Json(trace));
+    }
     let trace = crate::provenance_store::trace_backward(&state.pool, &artifact_id)
         .await
         .map_err(|err| AppError::Anyhow(Error::new(err)))?;

@@ -161,26 +161,41 @@ pub struct CatalogSource {
 /// List registered ingestion sources, most-recently-registered first.
 /// Optional `status` and `source_kind` filters are ANDed.
 pub async fn list_catalog_sources(
+    identity: super::portal::OptionalPortalIdentity,
     State(state): State<AppState>,
     Query(query): Query<CatalogSourcesQuery>,
 ) -> AppResult<Json<Vec<CatalogSource>>> {
     let status = normalize_optional_text(query.status);
     let source_kind = normalize_optional_text(query.source_kind);
 
-    let rows = sqlx::query(
-        r#"
-        SELECT source_id, source_kind, platform, sensor, config_json, status, registered_at
-        FROM catalog_sources
-        WHERE (?1 IS NULL OR status = ?1)
-          AND (?2 IS NULL OR source_kind = ?2)
-        ORDER BY registered_at DESC, source_id ASC
-        "#,
-    )
-    .bind(&status)
-    .bind(&source_kind)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(Error::from)?;
+    let org = identity.org_id();
+    // The registry has no owner column. Expose only metadata for sources
+    // linked to visible products, never transport or credential configuration.
+    let sql = format!(
+        "SELECT source_id, source_kind, platform, sensor,
+                CASE WHEN ? IS NULL THEN config_json END AS config_json, status, registered_at
+         FROM catalog_sources s
+         WHERE (? IS NULL OR status = ?)
+           AND (? IS NULL OR source_kind = ?)
+           AND (? IS NULL OR EXISTS (
+              SELECT 1 FROM catalog_products p WHERE p.source_id=s.source_id AND {}
+           ))
+         ORDER BY registered_at DESC, source_id ASC",
+        crate::catalog::VISIBLE_PRODUCT
+    );
+    let rows = sqlx::query(&sql)
+        .bind(org)
+        .bind(&status)
+        .bind(&status)
+        .bind(&source_kind)
+        .bind(&source_kind)
+        .bind(org)
+        .bind(org)
+        .bind(org)
+        .bind(org)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(Error::from)?;
 
     let sources = rows
         .iter()

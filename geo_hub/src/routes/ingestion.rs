@@ -66,7 +66,12 @@ pub async fn derive_sim_terrain(
 pub async fn get_ingest_health(
     State(state): State<AppState>,
 ) -> AppResult<Json<crate::ingest::SceneIngestHealth>> {
-    Ok(Json(crate::ingest::load_ingest_health(&state.pool).await?))
+    let mut health = crate::ingest::load_ingest_health(&state.pool).await?;
+    // This public probe must not identify a private scene or provider error.
+    if state.config.requires_session() {
+        health.last_error = None;
+    }
+    Ok(Json(health))
 }
 
 /// Ingest a completed drone capture session (Track A batch 6): validate the

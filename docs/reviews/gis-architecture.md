@@ -54,3 +54,19 @@ staging result and rollback evidence against the exact release artifact.
 - The isolated end-to-end run passed 22 C++ tests and exported 428 simulated scans. The browser displayed the imported raster before and after restarting Geo Hub. Field and scouting-note persistence, authenticated Landsat fixture access and backup/restore tests passed. This is local evidence only.
 - The workspace check, 323 shared tests, 64 native viewer tests, 11 web tests, 8 Atlas tests, Atlas build and 10 release-integrity checks passed. The build warned about large JavaScript chunks. Measure initial load on a farmer's mobile connection before setting a bundle budget.
 - Geo Hub completed 735 tests with zero failures. Three opt-in checks were ignored, covering credentialed USGS access, live Landsat derivation and live Earth Search derivation.
+
+## Follow-up verification after `cff6f9c`
+
+**Public rollout remains on hold.** The following changes advance the isolation,
+recovery and spatial storage gates above.
+
+- Live mode enforces private API authentication. Global audit and ingestion operations use the administrator credential. Source discovery omits connection settings and requires a visible linked product. The product inspector rejects incomplete or mixed-ownership traces. This policy hides non-product findings and reports from that inspector. Complete the remaining ownership review of body-supplied IDs, marketplace workflows and file references before broad multi-tenant access.
+- The [paired recovery procedure](../ops/gis-recovery.md) verifies the database and local artifact files against a separate receipt before publishing an isolated restore. The hardware-free acceptance run restored 428 simulated scan files, regenerated identical tile bytes without the cache and recovered the scouting note. It also exercised desktop and mobile Atlas workflows. Repeat on an isolated staging host with a measured recovery time and independent backup storage.
+- `bash scripts/test postgis` tests two tenants with overlapping boundaries using a temporary Docker database. `python3 scripts/postgis_rehearsal.py /path/to/standalone.db` projects a prepared local snapshot. The acceptance snapshot passed with one field. No production data was used. The tool checks EPSG:4326 polygons, creates a GiST index, compares spatial results by organization under a restricted reader role and rolls back. The pinned amd64 image ran under emulation on this Mac.
+- The PostGIS test covers fields only. A trusted service must set the organization from authenticated identity inside each transaction. Never grant clients direct SQL access to select their own identity. The application still runs on SQLite. Catalog, raster and time-series migration, live write parity, performance testing and traffic cutover remain open.
+
+The final workspace check and Geo Hub suite passed with 738 successful tests
+and three opt-in live-provider tests ignored. Five recovery tests, two PostGIS
+checks, eleven UI tests and ten release-integrity checks passed. The changed-file
+secret scan reported no findings and the Atlas production dependency audit
+reported no advisories. A Rust dependency advisory scan remains outstanding.

@@ -135,6 +135,45 @@ pub async fn trace_backward(
         .map_err(|err| ProvenanceStoreError::Ledger(format!("{err:?}")))
 }
 
+/// Follow only catalog products visible to the organization. UNION terminates
+/// cycles. A missing or hidden input makes the whole trace unavailable so
+/// neither raw input IDs nor gaps expose another organization's records.
+pub async fn trace_for_org(
+    pool: &DbPool,
+    artifact_id: &str,
+    org: &str,
+) -> Result<Option<BackwardProvenanceTrace>, ProvenanceStoreError> {
+    let sql = format!(
+        "WITH RECURSIVE chain(id) AS (
+            SELECT ?
+            UNION
+            SELECT input.value FROM chain
+            JOIN provenance_lineage_records l ON l.artifact_id=chain.id
+            JOIN catalog_products p ON p.product_id=l.artifact_id
+            JOIN json_each(l.inputs_json) input
+            WHERE {visible}
+         )
+         SELECT l.* FROM chain
+         JOIN provenance_lineage_records l ON l.artifact_id=chain.id
+         JOIN catalog_products p ON p.product_id=l.artifact_id
+         WHERE {visible}",
+        visible = crate::catalog::VISIBLE_PRODUCT
+    );
+    let mut query = sqlx::query(&sql).bind(artifact_id);
+    for _ in 0..6 {
+        query = query.bind(org);
+    }
+    let rows = query.fetch_all(pool).await?;
+    let records = rows
+        .iter()
+        .map(decode_lineage_record)
+        .collect::<Result<Vec<_>, _>>()?;
+    let trace = LineageLedger::from_persisted_records(records)
+        .and_then(|ledger| ledger.trace_backward(artifact_id))
+        .map_err(|err| ProvenanceStoreError::Ledger(format!("{err:?}")))?;
+    Ok((trace.gaps.is_empty() && !trace.records.is_empty()).then_some(trace))
+}
+
 /// Forward trace: every record downstream of `artifact_id`.
 pub async fn trace_forward(
     pool: &DbPool,

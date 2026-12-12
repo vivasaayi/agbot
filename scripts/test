@@ -5,6 +5,8 @@ cd "$root"
 case "${1:-}" in
   unit) cargo test -p shared --lib ;;
   integration) just gis-acceptance ;;
+  recovery) python3 -B scripts/test-gis-recovery.py ;;
+  postgis) python3 -B scripts/test-postgis-rehearsal.py ;;
   atlas)
     cd geo_hub/atlas
     npm ci --ignore-scripts --no-audit --no-fund
@@ -63,5 +65,5 @@ if not all(isinstance(config.get(key), bool) for key in ("cookie_login", "google
     expect_status /api/fields 401
     echo "$1 health and web routes responded at $url; run the authenticated browser acceptance separately."
     ;;
-  *) echo "Usage: bash scripts/test unit|integration|integration-smoke|atlas|ui|viewer|browser|remote|staging" >&2; exit 2 ;;
+  *) echo "Usage: bash scripts/test unit|recovery|postgis|integration|integration-smoke|atlas|ui|viewer|browser|remote|staging" >&2; exit 2 ;;
 esac

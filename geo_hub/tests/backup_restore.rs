@@ -69,7 +69,7 @@ async fn backup_then_restore_round_trips_the_database() -> Result<()> {
     );
 
     // Restore brings the row back.
-    restore_database(&config, &backup_path)?;
+    restore_database(&config, &backup_path).await?;
     assert_eq!(
         account_count(&config).await?,
         1,
@@ -105,7 +105,7 @@ async fn restore_rejects_a_non_sqlite_file() -> Result<()> {
 
     let bogus = tmp.path().join("not-a-db.txt");
     std::fs::write(&bogus, b"this is not a sqlite database")?;
-    let err = restore_database(&config, &bogus).unwrap_err();
+    let err = restore_database(&config, &bogus).await.unwrap_err();
     assert!(
         err.to_string().contains("not a valid SQLite database"),
         "unexpected error: {err}"
@@ -113,5 +113,23 @@ async fn restore_rejects_a_non_sqlite_file() -> Result<()> {
 
     // The live database is untouched.
     assert_eq!(account_count(&config).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn restore_rejects_damaged_snapshot_without_changing_database() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let db = tmp.path().join("hub.db");
+    let config = config_for(&db, &tmp.path().join("data"));
+    config.ensure_data_dirs()?;
+    insert_account(&config, "retained").await?;
+    let snapshot = backup_database(&config, &tmp.path().join("snapshot.db")).await?;
+    let original = std::fs::read(&db)?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&snapshot)?
+        .set_len(4096)?;
+    assert!(restore_database(&config, &snapshot).await.is_err());
+    assert!(std::fs::read(&db)? == original);
     Ok(())
 }

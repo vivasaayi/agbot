@@ -1,6 +1,7 @@
 // Creates a disposable farm, imports simulated map sidecars, then checks persistence.
 const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
+const {spawn,execFile} = require('node:child_process');
+const run = require('node:util').promisify(execFile);
 const {randomBytes} = require('node:crypto');
 const fs = require('node:fs/promises');
 (async () => {
@@ -31,7 +32,24 @@ const fs = require('node:fs/promises');
   }
   async function stop(){if(child && child.exitCode===null){const done=new Promise(r=>child.once('exit',r));child.kill('SIGTERM');await done;}}
   const browser=await playwright.chromium.launch({headless:true});
-  let savedField;
+  async function rehearseRecovery(){
+    const roots=['hub-data','scans','flight.lidar.jsonl','local-map','world-map'];
+    const bundle=state+'/snapshot', recovered=state+'/recovered', previous=state+'/original';
+    const tool='scripts/gis_recovery.py';
+    const receipt=await run('python3',[tool,'snapshot',state+'/hub.db',bundle,...roots.map(r=>state+'/'+r)]);
+    await run('python3',[tool,'recover',bundle,receipt.stdout.trim(),recovered]);
+    await fs.mkdir(previous);
+    // Preserve the original WAL and database together. Use the same mount paths
+    // so the catalog can reopen its original absolute references.
+    for(const name of ['hub.db','hub.db-shm','hub.db-wal',...roots]){
+      try { await fs.rename(state+'/'+name,previous+'/'+name); }
+      catch(err){ if(err.code!=='ENOENT' || !['hub.db-shm','hub.db-wal'].includes(name)) throw err; }
+    }
+    for(const name of ['hub.db',...roots]) await fs.rename(recovered+'/'+name,state+'/'+name);
+    await fs.rename(state+'/hub-data/tile_cache',previous+'/recovered-cache');
+    console.log('workspace: verified database and artifact restore, removed cached tiles from service');
+  }
+  let savedField,firstTile;
   try {
     for(let round=0;round<2;round++){
       const base=await start();
@@ -42,16 +60,14 @@ const fs = require('node:fs/promises');
       await page.locator('#access-code').fill(code); await page.locator('#login-submit').click();
       await page.waitForURL('**/#/home');
       if (round === 0) {
-        const {promisify}=require('node:util');
-        const {execFile}=require('node:child_process');
-        const result=await promisify(execFile)('node', ['scripts/test-farmer-browser.cjs'], {
+        const result=await run('node', ['scripts/test-farmer-browser.cjs'], {
           env:{...process.env,AGBOT_TEST_URL:base,AGBOT_TEST_ACCESS_CODE:code},
         });
         savedField=result.stdout.match(/"field_id":\s*"([^"]+)"/)[1];
         console.log('workspace: farmer onboarding and scouting browser checks passed');
         const farm=result.stdout.match(/"farm_id":\s*"([^"]+)"/)[1];
         for(const directory of ['local-map','world-map']){
-          await promisify(execFile)(binary,['catalog','register',state+'/'+directory,'--farm-id',farm],{
+          await run(binary,['catalog','register',state+'/'+directory,'--farm-id',farm],{
             env:{...process.env,GEO_HUB__DATABASE_URL:`sqlite://${state}/hub.db?mode=rwc`,
               GEO_HUB__DATA_ROOT:`${state}/hub-data`,GEO_HUB__BOOTSTRAP__ENABLED:'false'}
           });
@@ -63,6 +79,13 @@ const fs = require('node:fs/promises');
       const tile=page.waitForResponse(r=>r.url().includes('/api/catalog/products/') && r.url().includes('/tiles/') && r.status()===200);
       await toggle.check();
       const response=await tile;
+      const tileUrl=new URL(response.url()).pathname;
+      if(round===0) firstTile={url:tileUrl,bytes:await response.body()};
+      else {
+        const restored=await context.request.get(base+firstTile.url,{headers:{authorization:response.request().headers().authorization}});
+        assert.equal(restored.status(),200);
+        assert.ok(firstTile.bytes.equals(await restored.body()),'tile bytes changed after recovery');
+      }
       assert.match(response.request().headers().authorization,/^Bearer /);
       await page.locator('#map-primary .leaflet-tile-loaded').first().waitFor();
       await page.waitForFunction(() => [...document.querySelectorAll('#map-primary img.leaflet-tile-loaded')].some(img => {
@@ -81,6 +104,7 @@ const fs = require('node:fs/promises');
         console.log('workspace: field and scouting note persisted across server restart');
       }
       await context.close(); await stop();
+      if(round===0) await rehearseRecovery();
       console.log(`workspace: real catalog raster displayed ${round ? 'after restart' : 'before restart'}`);
     }
   } finally {await stop();await browser.close();}

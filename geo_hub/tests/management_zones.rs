@@ -352,3 +352,111 @@ async fn raw_catalog_publication_requires_a_trusted_producer() -> Result<()> {
     assert_eq!(count, 0);
     Ok(())
 }
+
+#[tokio::test]
+async fn source_metadata_and_provenance_are_isolated() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut config = fixture(&tmp).await?;
+    config.security.require_session = true;
+    let pool = db::connect_pool(&config).await?;
+    sqlx::query("INSERT INTO scene_ingests(scene_id,status,status_reason,updated_at) VALUES ('private','failed','provider detail',datetime('now'))").execute(&pool).await?;
+    for (id, field, inputs) in [
+        ("visible", Some("field-1"), "[]"),
+        ("private", None, "[]"),
+        ("mixed", Some("field-1"), r#"["private"]"#),
+    ] {
+        sqlx::query("INSERT INTO catalog_sources(source_id,source_kind,config_json,registered_at) VALUES (?, 'satellite','{\"secret\":true}',datetime('now'))").bind(id).execute(&pool).await?;
+        sqlx::query("INSERT INTO catalog_products(product_id,level,kind,algorithm_id,algorithm_version,parameters_json,parameters_hash,field_id,source_id,temporal_start,temporal_end,created_at) VALUES (?, 'l2','ndvi','fixture','1','{}',?,?,?,datetime('now'),datetime('now'),datetime('now'))")
+            .bind(id).bind(id).bind(field).bind(id).execute(&pool).await?;
+        sqlx::query("INSERT INTO provenance_lineage_records(artifact_id,kind,inputs_json,method,parameters_json,operator,actor_id,actor_kind,created_at) VALUES (?,'product',?,'derive','{}','test','test','operator',datetime('now'))").bind(id).bind(inputs).execute(&pool).await?;
+    }
+    pool.close().await;
+    let app = open(&config).await?;
+    let sources = call(
+        &app,
+        "GET",
+        "/api/catalog/sources",
+        "east",
+        Value::Null,
+        200,
+    )
+    .await?;
+    assert_eq!(sources.as_array().unwrap().len(), 2);
+    assert!(sources
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["config"].is_null() && s["source_id"] != "private"));
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/catalog/sources",
+            "west",
+            Value::Null,
+            200
+        )
+        .await?,
+        json!([])
+    );
+    for endpoint in ["lineage", "trace"] {
+        let path = format!("/api/provenance/{endpoint}/visible");
+        call(&app, "GET", &path, "east", Value::Null, 200).await?;
+        call(&app, "GET", &path, "west", Value::Null, 404).await?;
+        call(
+            &app,
+            "GET",
+            &format!("/api/provenance/{endpoint}/mixed"),
+            "east",
+            Value::Null,
+            404,
+        )
+        .await?;
+    }
+    let health = call(&app, "GET", "/api/ingest/health", "", Value::Null, 200).await?;
+    assert!(health["last_error"].is_null());
+    Ok(())
+}
+
+#[tokio::test]
+async fn global_operations_require_operator_credentials() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut config = fixture(&tmp).await?;
+    config.security.require_session = true;
+    config.security.admin_token = Some("test-operator".into());
+    let app = open(&config).await?;
+    for path in ["/api/provenance/lineage", "/api/provenance/audit"] {
+        call(&app, "GET", path, "east", Value::Null, 401).await?;
+        call(&app, "GET", path, "test-operator", Value::Null, 200).await?;
+    }
+    for path in [
+        "/api/ingest/hls/register",
+        "/api/ingest/drone-session",
+        "/api/terrain/derive",
+        "/api/ingest/elevation",
+        "/api/ingest/landsat/derive",
+        "/api/ingest/sen2cor/index/derive",
+        "/api/ingest/sen2cor/ndvi/derive",
+        "/api/landcover/reference/register",
+        "/api/drought-management/chirps/register",
+        "/api/water-management/jrc/register",
+        "/api/water-management/sentinel1/register",
+    ] {
+        call(&app, "POST", path, "east", json!({}), 401).await?;
+    }
+    config.security.require_session = false;
+    config.runtime_mode = geo_hub::config::HubRuntimeMode::Live;
+    config.security.admin_token = None;
+    let live = open(&config).await?;
+    call(
+        &live,
+        "POST",
+        "/api/ingest/hls/register",
+        "",
+        json!({}),
+        403,
+    )
+    .await?;
+    call(&live, "GET", "/api/catalog/sources", "", Value::Null, 401).await?;
+    Ok(())
+}

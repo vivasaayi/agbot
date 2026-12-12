@@ -3,7 +3,7 @@
 //! Backup uses SQLite's `VACUUM INTO`, which writes a single consistent
 //! snapshot file even while the database is in WAL mode and being read — so it
 //! is safe to run against a live server. Restore copies a validated snapshot
-//! back over the configured database file and clears any stale `-wal` / `-shm`
+//! back over the configured database file and refuses stale `-wal` / `-shm`
 //! sidecars that would otherwise shadow the restored contents; run it with the
 //! server stopped.
 //!
@@ -67,31 +67,67 @@ pub async fn backup_database(config: &HubConfig, dest: &Path) -> Result<PathBuf>
     Ok(dest.to_path_buf())
 }
 
-/// Replace the configured database file with a validated snapshot from
-/// `source`. Run with the server stopped. Clears `-wal` / `-shm` sidecars so
-/// the restored file is authoritative.
-pub fn restore_database(config: &HubConfig, source: &Path) -> Result<()> {
+/// Restore only a standalone snapshot, with the server stopped. Keep the
+/// original database intact until a same-directory copy passes validation.
+pub async fn restore_database(config: &HubConfig, source: &Path) -> Result<()> {
     let target = config
         .database_file_path()
         .context("restore requires a file-backed sqlite database_url")?;
     validate_sqlite_file(source)?;
-
-    if let Some(parent) = target.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating database directory {}", parent.display()))?;
-        }
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    if target.exists() && source.canonicalize()? == target.canonicalize()? {
+        bail!("restore source and destination must differ");
     }
+    check_sidecars(source)?;
+    let staged = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::copy(&mut std::fs::File::open(source)?, &mut staged.as_file())?;
+    staged.as_file().sync_all()?;
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(staged.path())
+        .read_only(true)
+        .immutable(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?;
+    let result = async {
+        let check: String = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_one(&pool)
+            .await?;
+        if check != "ok" {
+            bail!("SQLite integrity check failed: {check}");
+        }
+        // A valid SQLite database from another application is not a hub snapshot.
+        sqlx::query("SELECT field_id, owner FROM fields LIMIT 0")
+            .execute(&pool)
+            .await?;
+        sqlx::query("SELECT product_id, path FROM catalog_products LIMIT 0")
+            .execute(&pool)
+            .await?;
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+    pool.close().await;
+    result.context("invalid Geo Hub snapshot")?;
+    check_sidecars(&target)?;
+    staged
+        .persist(&target)
+        .context("installing verified snapshot")?;
+    Ok(())
+}
 
-    std::fs::copy(source, &target)
-        .with_context(|| format!("copying {} to {}", source.display(), target.display()))?;
-
-    // A leftover WAL/SHM from the previous database would shadow the restored
-    // file on next open; remove them best-effort.
-    for suffix in ["-wal", "-shm"] {
-        let sidecar = PathBuf::from(format!("{}{suffix}", target.display()));
-        if sidecar.exists() {
-            let _ = std::fs::remove_file(&sidecar);
+fn check_sidecars(path: &Path) -> Result<()> {
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        if Path::new(&sidecar).try_exists()? {
+            bail!(
+                "database has a {suffix} sidecar; stop the server and checkpoint before restoring"
+            );
         }
     }
     Ok(())

@@ -169,3 +169,19 @@ Current limits:
 ## KML decision
 
 KML is intentionally deferred. GeoJSON and polygon shapefiles cover the initial advisor workflow, and KML would add another import surface before the farm and recommendation workflows are fully stabilized.
+
+## Protected GIS operations
+
+Live mode requires authentication on private routes even when the session flag
+is unset. In live or session-required deployments, use the configured admin
+bearer credential for global lineage lists, audit entries, raw ingestion,
+terrain compilation and CHIRPS, JRC, Sentinel-1 and landcover registration.
+Without a configured administrator credential these operations are disabled.
+Never put this credential in a browser client. The public ingestion probe
+omits scene error details.
+
+Portal accounts can list sources linked to their own visible products.
+Provider configuration is withheld. Product lineage and trace reads return
+404 if the requested product or any ancestor lacks visible catalog evidence.
+This also hides non-product traces until their own ownership links are defined.
+See [offline recovery](../docs/ops/gis-recovery.md) for the paired backup procedure.
