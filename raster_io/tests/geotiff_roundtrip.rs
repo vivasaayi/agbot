@@ -55,6 +55,17 @@ fn u16_geotiff_roundtrip_preserves_pixels_and_georeferencing() {
     assert_eq!(info.geo_transform, Some(UTM_TRANSFORM));
     assert_eq!(info.nodata, Some(0.0));
 
+    for (x, y) in [(0, 0), (3, 9), (15, 15)] {
+        let pixel = reader
+            .read_window(RasterWindow {
+                x,
+                y,
+                width: 1,
+                height: 1,
+            })
+            .unwrap();
+        assert_eq!(pixel.as_u16().unwrap(), &[values[(y * 16 + x) as usize]]);
+    }
     let band = reader.read_band().expect("band reads");
     assert_eq!(band.dtype(), RasterDtype::U16);
     assert_eq!(band.len(), 256);

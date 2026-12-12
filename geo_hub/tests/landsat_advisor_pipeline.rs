@@ -412,6 +412,119 @@ async fn acceptance_landsat_is_visible_in_authenticated_farmer_portal() -> Resul
             north: true,
         },
     );
+    let pixel_history = |params: String| {
+        app.clone().oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/portal/fields/{FIELD_ID}/observations?{params}"
+                ))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let zone_history = |ring: serde_json::Value| {
+        app.clone().oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/portal/fields/{FIELD_ID}/observations?kind=ndvi"
+                ))
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"ring":ring}).to_string()))
+                .unwrap(),
+        )
+    };
+    let ring = json!([
+        [lon - 0.001, lat - 0.001],
+        [lon + 0.001, lat - 0.001],
+        [lon + 0.001, lat + 0.001],
+        [lon - 0.001, lat + 0.001],
+        [lon - 0.001, lat - 0.001]
+    ]);
+    let response = zone_history(ring.clone()).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let zone: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert!(zone["area_ha"].as_f64().unwrap() > 3.);
+    let sample = &zone["observations"][0];
+    assert!((sample["value"].as_f64().unwrap() - 0.5).abs() < 0.001);
+    assert_eq!(sample["zone"]["valid_fraction"], 1.0);
+    assert!(sample["zone"]["valid_pixels"].as_u64().unwrap() > 10);
+    assert_eq!(
+        zone_history(json!([[0, 0], [1, 0], [1, 1], [0, 0]]))
+            .await?
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        zone_history(json!([[lon, lat], [lon, lat]]))
+            .await?
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let point = format!("latitude={lat}&longitude={lon}&kind=ndvi");
+    let response = pixel_history(point.clone()).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let data: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    let rows = data["observations"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["product_id"], product_id);
+    assert_eq!(rows[0]["source"], "landsat");
+    assert_eq!(rows[0]["status"], "valid");
+    assert!(rows[0]["grid_id"].is_string());
+    assert_eq!(rows[0]["grid_id"], sample["grid_id"]);
+    assert!((rows[0]["value"].as_f64().unwrap() - 0.5).abs() < 0.001);
+    assert!(rows[0].get("path").is_none());
+    assert_eq!(
+        pixel_history("latitude=0&longitude=0".into())
+            .await?
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        pixel_history("latitude=42".into()).await?.status(),
+        StatusCode::BAD_REQUEST
+    );
+    for status in ["failed_qa", "superseded"] {
+        sqlx::query("UPDATE catalog_products SET status=? WHERE product_id=?")
+            .bind(status)
+            .bind(product_id)
+            .execute(&ctx.pool)
+            .await?;
+        let response = pixel_history(point.clone()).await?;
+        let data: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+        assert_eq!(data["observations"], json!([]));
+    }
+    sqlx::query("UPDATE catalog_products SET status='registered' WHERE product_id=?")
+        .bind(product_id)
+        .execute(&ctx.pool)
+        .await?;
+    sqlx::query("UPDATE fields SET owner='other' WHERE field_id=?")
+        .bind(FIELD_ID)
+        .execute(&ctx.pool)
+        .await?;
+    assert_eq!(pixel_history(point).await?.status(), StatusCode::NOT_FOUND);
+    assert_eq!(zone_history(ring).await?.status(), StatusCode::NOT_FOUND);
+    let forbidden_tile = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/api/catalog/products/{product_id}/tiles/0/0/0.png"
+                ))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(forbidden_tile.status(), StatusCode::NOT_FOUND);
+    sqlx::query("UPDATE fields SET owner='org' WHERE field_id=?")
+        .bind(FIELD_ID)
+        .execute(&ctx.pool)
+        .await?;
     let (x, y) = geo_hub::product_tiler::tile_containing(lat, lon, 15);
     let tile = app
         .clone()
@@ -425,6 +538,7 @@ async fn acceptance_landsat_is_visible_in_authenticated_farmer_portal() -> Resul
         )
         .await?;
     assert_eq!(tile.status(), StatusCode::OK);
+    assert_eq!(tile.headers()["cache-control"], "private, no-store");
     let bytes = to_bytes(tile.into_body(), 1024 * 1024).await?;
     assert!(image::load_from_memory(&bytes)?
         .to_rgba8()
@@ -478,7 +592,103 @@ async fn acceptance_landsat_is_visible_in_authenticated_farmer_portal() -> Resul
     assert!(to_bytes(downloaded.into_body(), 8 * 1024 * 1024)
         .await?
         .starts_with(b"%PDF"));
+    // Add an older, differently valued raster across a page boundary. The
+    // repeated dates exercise deterministic tie-breaking without extra I/O.
+    let old_path = ctx.config.data_root.join("historical.tif");
+    raster_io::write_geotiff_f32(
+        &old_path,
+        32,
+        32,
+        &[0.25; 1024],
+        &raster_io::GeoTiffTags {
+            epsg: Some(32614),
+            geo_transform: Some(TRANSFORM),
+            nodata: Some(-9999.),
+        },
+    )?;
+    for i in 0..32 {
+        let key = format!("prior-{i:02}");
+        sqlx::query("INSERT INTO catalog_products
+            (product_id, level, kind, algorithm_id, algorithm_version, parameters_json, parameters_hash,
+             path, format, temporal_start, field_id, source_id, gsd_m_per_px, created_at)
+            VALUES (?, 'l2','ndvi','fixture','1','{}',?,?,'tif','2020-01-01T00:00:00Z',?,'hls-v2.0',30,datetime('now'))")
+            .bind(&key).bind(&key).bind(old_path.to_string_lossy().as_ref()).bind(FIELD_ID).execute(&ctx.pool).await?;
+    }
+    let change = |field: &str, selected: &str, reference: &str, auth: bool| {
+        let mut req = Request::builder().uri(format!(
+            "/api/portal/fields/{field}/change/{selected}/{reference}/15/{x}/{y}.png"
+        ));
+        if auth {
+            req = req.header("authorization", format!("Bearer {token}"));
+        }
+        app.clone().oneshot(req.body(Body::empty()).unwrap())
+    };
+    assert_eq!(
+        change(FIELD_ID, product_id, "prior-00", false)
+            .await?
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        change("another", product_id, "prior-00", true)
+            .await?
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        change(FIELD_ID, product_id, "missing", true)
+            .await?
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    for (selected, reference, increasing) in [
+        (product_id, "prior-00", true),
+        ("prior-00", product_id, false),
+    ] {
+        let delta = change(FIELD_ID, selected, reference, true).await?;
+        assert_eq!(delta.status(), StatusCode::OK);
+        assert_eq!(delta.headers()["cache-control"], "private, no-store");
+        let pixels =
+            image::load_from_memory(&to_bytes(delta.into_body(), 1024 * 1024).await?)?.to_rgba8();
+        assert!(pixels
+            .pixels()
+            .any(|p| p[3] > 0 && if increasing { p[2] > p[0] } else { p[0] > p[2] }));
+    }
+    let response = pixel_history(format!("latitude={lat}&longitude={lon}&offset=32")).await?;
+    let older: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert_eq!(older["more"], false);
+    assert_eq!(older["observations"][0]["product_id"], "prior-31");
+    assert_eq!(older["observations"][0]["value"], 0.25);
+    assert_eq!(older["observations"][0]["source"], "hls");
+    for query in [
+        "start=2023-01-01",
+        "source=landsat",
+        "start=2023-07-21&end=2023-07-21",
+    ] {
+        let response = pixel_history(query.into()).await?;
+        let page: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+        assert_eq!(page["more"], false);
+        assert_eq!(page["observations"].as_array().unwrap().len(), 1);
+        assert_eq!(page["observations"][0]["status"], "unsampled");
+        assert_eq!(page["sources"], json!(["hls", "landsat"]));
+    }
+    assert_eq!(
+        pixel_history("start=2024-04-30&end=2020-01-01".into())
+            .await?
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
     if std::env::var("AGBOT_BROWSER_ACCEPTANCE").as_deref() == Ok("1") {
+        // Three distinct matched UTC days for a known -0.25 offset. Keep
+        // the original repeated dates above for pagination and tie checks.
+        for i in 0..6 {
+            let date = format!("2021-01-0{}T00:00:00Z", i / 2 + 1);
+            sqlx::query("UPDATE catalog_products SET temporal_start=?,source_id=CASE WHEN ? THEN 'sentinel-2-fixture' ELSE source_id END,
+            path=CASE WHEN ? THEN (SELECT path FROM catalog_products WHERE product_id=?) ELSE path END WHERE product_id=?")
+            .bind(date).bind(i%2==0).bind(i%2==0).bind(product_id).bind(format!("prior-{i:02}")).execute(&ctx.pool).await?;
+        }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("http://{}", listener.local_addr()?);
         let server = tokio::spawn(async move { axum::serve(listener, app).await });

@@ -1,0 +1,21 @@
+{
+  "name": "agbot-atlas",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build --base=/workspace/atlas/ --outDir ../web/atlas --emptyOutDir",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "maplibre-gl": "^5.24.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "prettier": "^3.10.2",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}

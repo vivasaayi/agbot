@@ -11,6 +11,7 @@ command -v "$cmake_bin" >/dev/null
 ctest_bin=${CTEST_BIN:-$(dirname "$(command -v "$cmake_bin")")/ctest}
 command -v "$ctest_bin" >/dev/null
 command -v node >/dev/null
+bash scripts/test atlas
 command -v python3 >/dev/null
 node -e 'require(process.env.PLAYWRIGHT_MODULE || "playwright")'
 run_dir=$(mktemp -d "${TMPDIR:-/tmp}/agbot-e2e.XXXXXX")

@@ -68,3 +68,18 @@ async fn foreign_keys_pragma_is_enabled_after_reconnect() -> Result<()> {
     assert_eq!(fk, 1, "foreign_keys must be enabled on reconnect");
     Ok(())
 }
+
+#[tokio::test]
+async fn v2_upgrade_adds_management_zones_and_observation_index() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let cfg = config_at(&tmp.path().join("upgrade.db"), &tmp.path().join("data"));
+    cfg.ensure_data_dirs()?;
+    let pool = db::connect_pool(&cfg).await?;
+    sqlx::query("DROP TABLE IF EXISTS management_zones; DROP INDEX IF EXISTS idx_field_observations; PRAGMA user_version=2;").execute(&pool).await?;
+    pool.close().await;
+    let upgraded = db::connect_pool(&cfg).await?;
+    assert!(db::schema_version(&upgraded).await? >= 3);
+    let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('management_zones','idx_field_observations')").fetch_one(&upgraded).await?;
+    assert_eq!(count, 2);
+    Ok(())
+}

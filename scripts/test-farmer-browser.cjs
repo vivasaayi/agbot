@@ -110,6 +110,24 @@ async function main() {
     await page.waitForFunction(() => !document.querySelector('#fd-refresh').disabled);
     await page.locator('#fd-map .leaflet-pane').first().waitFor({state:'attached'});
 
+    // A field pin opens the public archive without passing farm identifiers.
+    await page.locator('#fd-map .leaflet-interactive').first().click();
+    const link = page.locator('#fd-pixel-history');
+    await link.waitFor({timeout: 3000});
+    const target = new URL(await link.getAttribute('href'), url);
+    assert.equal(target.pathname + target.search, '/');
+    const pin = new URLSearchParams(target.hash.slice(1));
+    assert.deepEqual([...pin.keys()], ['point']);
+    const coords = pin.get('point').split(',').map(Number);
+    assert.ok(Math.abs(coords[0] - 42.03) < 0.01 && Math.abs(coords[1] + 93.68) < 0.01);
+    const popup = page.waitForEvent('popup');
+    await link.click();
+    const explorer = await popup;
+    await explorer.waitForLoadState('domcontentloaded');
+    assert.equal(await explorer.locator('#metric').inputValue(), 'ndvi');
+    assert.equal(await explorer.locator('#coords').innerText(), coords.map(n => n.toFixed(5)).join(', '));
+    await explorer.close();
+
     // Reusing a farm is offered without creating a second field.
     await page.goto(`${portal}#/add-field`);
     await page.locator(`#farm-choice option[value="${saved.field.farm_id}"]`).waitFor({state:'attached'});
@@ -135,7 +153,7 @@ async function main() {
     await page.waitForURL('**/#/login');
     assert.equal(await page.evaluate(() => localStorage.getItem('agbot_portal_token')), null);
     assert.deepEqual(errors,[],'no uncaught browser exceptions');
-    console.log(JSON.stringify({status:'passed',field_id:fieldId,tests:['login','cancel','GeoJSON import and holes rejection','map drawing','mobile layout','atomic field setup','scouting persistence after reload','existing farm selection','revoked session redirect']},null,2));
+    console.log(JSON.stringify({status:'passed',field_id:fieldId,tests:['login','cancel','GeoJSON import and holes rejection','map drawing','mobile layout','atomic field setup','scouting persistence after reload','field pin to NDVI history','existing farm selection','revoked session redirect']},null,2));
   } finally {
     if (fieldId) console.log(`Disposable test field retained: ${fieldId}`);
     await browser.close();

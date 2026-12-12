@@ -5,6 +5,12 @@ cd "$root"
 case "${1:-}" in
   unit) cargo test -p shared --lib ;;
   integration) just gis-acceptance ;;
+  atlas)
+    cd geo_hub/atlas
+    npm ci --ignore-scripts --no-audit --no-fund
+    npm test
+    npm run build
+    ;;
   ui) node --test geo_hub/tests/js/*.test.mjs ;;
   viewer)
     python3 -m unittest geo_viewer/tests/viewer_launcher_test.py
@@ -22,11 +28,40 @@ case "${1:-}" in
       echo "Set AGBOT_TEST_URL explicitly to the VPS staging endpoint." >&2; exit 2
     fi
     url=${AGBOT_TEST_URL:-http://127.0.0.1:20080}
-    curl --fail --silent --show-error "$url/health" >/dev/null
-    for path in /portal /workspace /browse; do
-      curl --fail --silent --show-error --location "$url$path" >/dev/null
+    url=${url%/}
+    fetch() {
+      curl --fail --silent --show-error --location --max-time 20 "$url$1" || {
+        echo "Failed to fetch $1" >&2
+        return 1
+      }
+    }
+    for path in /health /portal /workspace /browse /workspace/atlas/ /workspace/explorer/{app.js,archive.mjs,chart.js,style.css}; do
+      fetch "$path" >/dev/null
     done
+    home=$(fetch /)
+    if [[ "$home" != *"/workspace/explorer/app.js"* ]]; then
+      echo "Missing satellite explorer at $url/" >&2
+      exit 1
+    fi
+    config=$(fetch /api/portal/browser/config)
+    python3 -c '
+import json, sys
+config = json.load(sys.stdin)
+if not all(isinstance(config.get(key), bool) for key in ("cookie_login", "google")):
+    sys.exit("Invalid browser sign-in configuration response")
+' <<<"$config"
+    expect_status() {
+      local status
+      status=$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "$url$1")
+      if [[ "$status" != "$2" ]]; then
+        echo "$1 returned HTTP $status, expected $2" >&2
+        exit 1
+      fi
+    }
+    # Reject unsupported collections locally without contacting an imagery provider.
+    expect_status '/api/explore/observation?collection=invalid&item=test&latitude=10&longitude=78' 400
+    expect_status /api/fields 401
     echo "$1 health and web routes responded at $url; run the authenticated browser acceptance separately."
     ;;
-  *) echo "Usage: bash scripts/test unit|integration|integration-smoke|ui|viewer|browser|remote|staging" >&2; exit 2 ;;
+  *) echo "Usage: bash scripts/test unit|integration|integration-smoke|atlas|ui|viewer|browser|remote|staging" >&2; exit 2 ;;
 esac

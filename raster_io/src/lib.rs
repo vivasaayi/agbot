@@ -46,7 +46,7 @@ pub use error::RasterIoError;
 pub use geotiff::{GeoTiffInfo, GeoTiffReader, RasterBand, RasterDtype, RasterWindow};
 pub use jp2::{read_jp2_gray, Jp2Gray};
 #[cfg(feature = "remote")]
-pub use remote::{CogTileLayout, RemoteCogReader, RemoteFetchMetrics};
+pub use remote::{resolve_cog_url, CogTileLayout, RemoteCogReader, RemoteFetchMetrics};
 pub use write::{
     write_geotiff_f32, write_geotiff_i16, write_geotiff_u16, write_geotiff_u8, GeoTiffTags,
 };

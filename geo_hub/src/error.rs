@@ -16,6 +16,8 @@ pub enum AppError {
     UnprocessableEntity(String),
     #[error("{0}")]
     Forbidden(String),
+    #[error("{0}")]
+    Conflict(String),
     #[error("unauthorized")]
     Unauthorized,
 }
@@ -33,6 +35,7 @@ impl IntoResponse for AppError {
                 (StatusCode::UNPROCESSABLE_ENTITY, msg).into_response()
             }
             AppError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg).into_response(),
+            AppError::Conflict(msg) => (StatusCode::CONFLICT, msg).into_response(),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
         }
     }

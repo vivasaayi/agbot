@@ -369,3 +369,33 @@ async fn sentinel_cogs_manual_smoke() {
     // Whole-file download would be tens of MB; ranged reads stay small.
     assert!(metrics.bytes_fetched < 8 * 1024 * 1024);
 }
+
+#[test]
+fn local_tile_windows_agree_with_the_full_grid_at_chunk_boundaries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("tiles.tif");
+    let mut spec = u16_spec(true, 0);
+    spec.width = 29;
+    spec.height = 21;
+    let pixels = sequential_u16(spec.width, spec.height);
+    spec.pixels = Pixels::U16(pixels.clone());
+    std::fs::write(&path, build_tiled_geotiff(&spec)).unwrap();
+    let mut reader = GeoTiffReader::open(&path).unwrap();
+    for (x, y, width, height) in [
+        (15, 15, 1, 1),
+        (16, 16, 2, 2),
+        (27, 19, 2, 2),
+        (15, 15, 2, 2),
+    ] {
+        let w = RasterWindow {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert_eq!(
+            reader.read_window(w).unwrap().as_u16().unwrap(),
+            crop_u16(&pixels, 29, w)
+        );
+    }
+}

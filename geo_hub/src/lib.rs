@@ -7,6 +7,7 @@ pub mod backup;
 pub mod bootstrap;
 mod browser_auth;
 pub mod catalog;
+mod change_tile;
 pub mod composite_rasters;
 pub mod config;
 pub mod crop_health_run;
@@ -32,6 +33,7 @@ pub mod modis;
 pub mod pc_sign;
 pub mod pipeline;
 pub mod pipeline_worker;
+mod pixel_history;
 pub mod portal_auth;
 pub mod portal_monitoring;
 pub mod portal_overview;
@@ -59,6 +61,7 @@ pub mod water_balance_rasters;
 pub mod water_balance_run;
 pub mod water_extent_rasters;
 pub mod water_priority_run;
+mod zone_history;
 
 pub use config::HubConfig;
 pub use ingest::{

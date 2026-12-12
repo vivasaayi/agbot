@@ -27,9 +27,10 @@ const BASELINE_SCHEMA_VERSION: i64 = 1;
 /// Ordered incremental migrations applied after the baseline, each stamped into
 /// `PRAGMA user_version` on success and run exactly once (gated by version).
 /// Steps must be forward-only and ordered by ascending version.
-const INCREMENTAL_MIGRATIONS: &[(i64, &str)] = &[(
-    2,
-    r#"
+const INCREMENTAL_MIGRATIONS: &[(i64, &str)] = &[
+    (
+        2,
+        r#"
     CREATE TABLE IF NOT EXISTS portal_google_identities (
         subject TEXT PRIMARY KEY NOT NULL,
         account_id TEXT UNIQUE NOT NULL REFERENCES marketplace_accounts(account_id)
@@ -42,7 +43,29 @@ const INCREMENTAL_MIGRATIONS: &[(i64, &str)] = &[(
         expires_at INTEGER NOT NULL
     );
     "#,
-)];
+    ),
+    (
+        3,
+        r#"
+    CREATE TABLE IF NOT EXISTS management_zones (
+        zone_id TEXT PRIMARY KEY NOT NULL,
+        field_id TEXT NOT NULL REFERENCES fields(field_id) ON DELETE CASCADE,
+        org_id TEXT NOT NULL,
+        name TEXT NOT NULL COLLATE NOCASE,
+        ring_json TEXT NOT NULL,
+        area_ha REAL NOT NULL CHECK(area_ha > 0),
+        version INTEGER NOT NULL DEFAULT 1 CHECK(version > 0),
+        archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(org_id, field_id, name)
+    );
+    CREATE INDEX IF NOT EXISTS idx_field_observations ON catalog_products(
+        field_id, kind, julianday(temporal_start) DESC, product_id
+    ) WHERE level='l2' AND status IN ('registered','published');
+    "#,
+    ),
+];
 
 /// The highest schema version this build knows how to reach.
 fn target_schema_version() -> i64 {

@@ -314,6 +314,29 @@ pub enum GridProjection {
     Geographic,
 }
 
+impl GridProjection {
+    pub(crate) fn for_grid(epsg: u32, transform: [f64; 6]) -> Result<Self, TileError> {
+        let projection = if epsg == 4326 {
+            GridProjection::Geographic
+        } else {
+            GridProjection::Utm(
+                UtmZone::from_epsg(epsg).map_err(|_| TileError::UnsupportedCrs(epsg))?,
+            )
+        };
+        if transform[2] != 0.0 || transform[4] != 0.0 {
+            return Err(TileError::RotatedGrid);
+        }
+        Ok(projection)
+    }
+    /// Grid coordinates (geotransform units) of a WGS84 point; `None` when
+    /// the point is outside the projection's domain (UTM latitude range).
+    pub(crate) fn grid_coords(&self, lat: f64, lon: f64) -> Option<(f64, f64)> {
+        match *self {
+            GridProjection::Utm(zone) => wgs84_to_utm(lat, lon, zone).ok(),
+            GridProjection::Geographic => Some((lon, lat)),
+        }
+    }
+}
 /// A raster product loaded for tiling: one f32 band on a north-up grid.
 #[derive(Debug, Clone)]
 pub struct TileSource {
@@ -339,16 +362,7 @@ impl TileSource {
         values: Vec<f32>,
         nodata: Option<f32>,
     ) -> Result<Self, TileError> {
-        let projection = if epsg == 4326 {
-            GridProjection::Geographic
-        } else {
-            GridProjection::Utm(
-                UtmZone::from_epsg(epsg).map_err(|_| TileError::UnsupportedCrs(epsg))?,
-            )
-        };
-        if transform[2] != 0.0 || transform[4] != 0.0 {
-            return Err(TileError::RotatedGrid);
-        }
+        let projection = GridProjection::for_grid(epsg, transform)?;
         Ok(Self {
             projection,
             transform,
@@ -359,13 +373,8 @@ impl TileSource {
         })
     }
 
-    /// Grid coordinates (geotransform units) of a WGS84 point; `None` when
-    /// the point is outside the projection's domain (UTM latitude range).
     fn grid_coords(&self, lat: f64, lon: f64) -> Option<(f64, f64)> {
-        match self.projection {
-            GridProjection::Utm(zone) => wgs84_to_utm(lat, lon, zone).ok(),
-            GridProjection::Geographic => Some((lon, lat)),
-        }
+        self.projection.grid_coords(lat, lon)
     }
 
     /// Nearest-neighbor sample at a grid coordinate (meters for UTM grids,

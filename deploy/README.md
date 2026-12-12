@@ -1,5 +1,11 @@
 # AGBot environments
 
+The [field workspace](../geo_hub/atlas/README.md) at `/workspace/atlas/` is
+built from the npm lockfile in the Node stage of the appliance Dockerfile.
+The final image serves static assets and runs Geo Hub without a Node process.
+When testing a native server, run `bash scripts/test atlas` before starting
+the browser checks. Both integration and staging smoke checks expect these assets.
+
 The Geo Hub appliance packages the farmer portal (`/portal`), remote web
 workspace (`/workspace`), browse UI (`/browse`), APIs, and satellite worker in
 one image. Rust crates are code boundaries, not individually deployed services.
@@ -105,11 +111,15 @@ Passing `--image` explicitly is reserved for deliberate deployment of an already
 tested artifact, such as rollback; the operator must verify its provenance.
 Run `python3 scripts/test-release-integrity.py` to check the guard behavior.
 
-Mac integration is at `http://127.0.0.1:20080`. Its smoke check covers route responses;
-it does not replace the authenticated farmer journey, real imagery, or backup
-and restore acceptance. Record the commit, image ID, platform, test results,
+Mac integration is at `http://127.0.0.1:20080`. The integration and staging smoke
+checks verify the explorer page and assets, browser sign-in configuration
+response, rejection of an unsupported satellite collection, and denial of
+anonymous field access. They allow disabled sign-in providers. Verify the
+configured sign-in methods, authenticated farmer journey, real imagery, and
+backup and restore separately. Record the commit, image ID, platform, test results,
 and schema state before promotion. Startup applies the application's schema
 initialization; there is no separately configured migration or demo seed hook.
+Schema version 3 adds saved management zones and the field observations index.
 Back up both SQLite and artifact volumes before an upgrade, and verify restore.
 
 For a consistent cold integration backup, stop the service and archive both
@@ -227,8 +237,11 @@ Credentials are generated per environment in the shared launcher's private
 `~/.local/share/work-environments/<project>/environment.env` (or
 `WORK_ENV_STATE_ROOT`). Its `POSTGRES_PASSWORD` field is used as the Geo Hub
 bootstrap access code even though Geo Hub uses SQLite; the name comes from the
-shared launcher. Protect the file and container logs: the current bootstrap
-logs the initial access code. Existing appliance volumes are not imported.
+shared launcher. Keep the file private. Bootstrap no longer prints the
+initial code. Earlier releases logged it on first startup. Restrict access to
+retained logs and replace any exposed code through access-code management.
+Verify the replacement works before revoking the old code.
+Existing appliance volumes are not imported.
 For the existing Mac integration environment, show its code locally with:
 
 ```sh

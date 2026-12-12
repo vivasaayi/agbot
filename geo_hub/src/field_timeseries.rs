@@ -187,7 +187,7 @@ fn point_in_polygon(point: (f64, f64), rings: &[serde_json::Value]) -> bool {
         })
 }
 
-fn geometry_contains(geometry: &serde_json::Value, point: (f64, f64)) -> Result<bool, String> {
+pub(crate) fn geometry_contains(geometry: &serde_json::Value, point: (f64, f64)) -> Result<bool, String> {
     let geometry = geometry.get("geometry").unwrap_or(geometry);
     if geometry.get("type").is_none() {
         let ring = geometry

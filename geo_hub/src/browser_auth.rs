@@ -413,6 +413,7 @@ mod tests {
         };
         config.ensure_data_dirs()?;
         let pool = db::connect_pool(&config).await?;
+        let current_version = db::schema_version(&pool).await?;
         sqlx::query("DROP TABLE portal_google_identities; DROP TABLE portal_google_flows; PRAGMA user_version = 1;")
             .execute(&pool)
             .await?;
@@ -432,7 +433,7 @@ mod tests {
             config: Arc::new(config),
             scene_search_cache: Default::default(),
         };
-        assert_eq!(db::schema_version(&state.pool).await?, 2);
+        assert_eq!(db::schema_version(&state.pool).await?, current_version);
         let path = "/portal/".to_string();
         assert!(matches!(
             complete_identity(&state, "google-alice", None, path.clone()).await,

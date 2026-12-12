@@ -90,6 +90,13 @@ EXPOSE 3000 8080 8081
 # addressable through GEO_HUB__* environment overrides so nothing depends on
 # the current working directory.
 # ---------------------------------------------------------------------------
+FROM node:24-bookworm-slim AS atlas-builder
+WORKDIR /app/geo_hub/atlas
+COPY geo_hub/atlas/package*.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY geo_hub/atlas/ ./
+RUN npm test && npm run build
+
 FROM builder-base AS appliance-builder
 RUN cargo build --locked --release -p geo_hub --bin geo_hub
 
@@ -118,6 +125,7 @@ RUN mkdir -p /opt/agbot/bin /opt/agbot/db /opt/agbot/data /opt/agbot/web
 # from disk; /browse and the mobile client are compiled in).
 COPY --from=appliance-builder /app/target/release/geo_hub /opt/agbot/bin/
 COPY --chown=agbot:agbot geo_hub/web /opt/agbot/web
+COPY --from=atlas-builder --chown=agbot:agbot /app/geo_hub/web/atlas/ /opt/agbot/web/atlas/
 
 RUN chown -R agbot:agbot /opt/agbot
 

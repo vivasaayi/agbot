@@ -91,6 +91,20 @@ async fn fixture_store() -> Arc<InMemory> {
     store
 }
 
+#[test]
+fn public_sentinel_band_resolves_without_aws_credentials() -> Result<()> {
+    let item: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/earth_search_s2_item.json"))?;
+    let href = item["assets"]["red"]["href"].as_str().unwrap();
+    let (_, path) = geo_hub::satellite_derivation::UrlCogResolver.resolve(href)?;
+    assert_eq!(
+        path,
+        href.strip_prefix("https://sentinel-cogs.s3.us-west-2.amazonaws.com/")
+            .unwrap()
+    );
+    Ok(())
+}
+
 /// The captured Earth Search item with band hrefs re-pointed at the
 /// in-memory store. Everything else (id, proj:epsg, baseline, datetime,
 /// bbox) stays as captured.

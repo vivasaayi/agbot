@@ -676,6 +676,22 @@ pub fn build_router(state: AppState) -> Router {
             "/api/portal/activities/:activity_id",
             put(routes::portal_update_activity).delete(routes::portal_delete_activity),
         )
+        .route(
+            "/api/portal/fields/:field_id/zones",
+            get(routes::management_zones::list).post(routes::management_zones::create),
+        )
+        .route(
+            "/api/portal/fields/:field_id/zones/:zone_id",
+            put(routes::management_zones::update),
+        )
+        .route(
+            "/api/portal/fields/:field_id/change/:selected/:reference/:z/:x/:y.png",
+            get(routes::observations::change),
+        )
+        .route(
+            "/api/portal/fields/:field_id/observations",
+            get(routes::observations::list).post(routes::observations::zone),
+        )
         .route("/api/portal/alerts", get(routes::portal_list_alerts))
         .route(
             "/api/portal/notifications/summary",

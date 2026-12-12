@@ -12,7 +12,12 @@ Axum service for ingesting scene metadata and serving geospatial products to cli
 
 ## Running
 
+From the repository root, use Node 24 and the appliance Rust toolchain (1.93.1).
+Build the [field workspace](atlas/README.md) once before local use and repeat
+after updating frontend sources. The Docker appliance builds it automatically.
+
 ```bash
+bash scripts/test atlas
 cargo run -p geo_hub
 ```
 

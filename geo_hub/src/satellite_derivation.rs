@@ -139,7 +139,7 @@ pub trait CogStoreResolver: Send + Sync {
     fn resolve(&self, href: &str) -> Result<(Arc<dyn ObjectStore>, String), DerivationError>;
 }
 
-/// Resolve hrefs with `object_store::parse_url` (HTTPS COGs).
+/// Resolve COG hrefs through the shared raster reader.
 pub struct UrlCogResolver;
 
 impl CogStoreResolver for UrlCogResolver {
@@ -149,8 +149,8 @@ impl CogStoreResolver for UrlCogResolver {
             message,
         };
         let url = url::Url::parse(href).map_err(|err| resolve_error(err.to_string()))?;
-        let (store, path) = raster_io::object_store::parse_url(&url)
-            .map_err(|err| resolve_error(err.to_string()))?;
+        let (store, path) =
+            raster_io::resolve_cog_url(&url).map_err(|err| resolve_error(err.to_string()))?;
         Ok((Arc::from(store), path.to_string()))
     }
 }

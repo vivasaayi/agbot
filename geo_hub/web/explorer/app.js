@@ -6,7 +6,14 @@ const isoDay = (date) => date.toISOString().slice(0, 10);
 const now = new Date();
 $('end').value = isoDay(now);
 $('start').value = isoDay(new Date(now.valueOf() - 365 * 86400000));
-let point = { lat: 13.0081524, lon: 80.055375 };
+const pin = new URLSearchParams(location.hash.slice(1)).get('point');
+const initialPoint = pin && parseCoordinates(pin);
+let point = initialPoint || { lat: 13.0081524, lon: 80.055375 };
+if (initialPoint) {
+  $('place-name').textContent = 'Field pin';
+  $('metric').value = 'ndvi';
+  history.replaceState(null, '', location.pathname + location.search);
+}
 let session,
   overlay,
   selected,

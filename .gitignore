@@ -18,3 +18,5 @@ simulator/assets
 .worktrees/
 flight_sim_cpp/.cache
 out
+/geo_hub/atlas/node_modules/
+/geo_hub/web/atlas/

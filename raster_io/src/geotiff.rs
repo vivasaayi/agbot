@@ -187,6 +187,10 @@ impl GeoTiffReader {
                 path: self.path.clone(),
                 message: err.to_string(),
             })?;
+        self.typed_band(decoded)
+    }
+
+    fn typed_band(&self, decoded: DecodingResult) -> Result<RasterBand, RasterIoError> {
         match decoded {
             DecodingResult::U8(values) => Ok(RasterBand::U8(values)),
             DecodingResult::U16(values) => Ok(RasterBand::U16(values)),
@@ -199,15 +203,46 @@ impl GeoTiffReader {
         }
     }
 
-    /// Read a rectangular window into a typed buffer (row-major within the
-    /// window). The local-file backend materializes the full band and crops;
-    /// the remote COG backend (`RemoteCogReader`) translates the window into
-    /// range reads instead.
-    pub fn read_window(&mut self, window: RasterWindow) -> Result<RasterBand, RasterIoError> {
-        validate_window(window, self.info.width, self.info.height)?;
+    /// Native strip/tile dimensions, for planning bounded window reads.
+    pub fn chunk_dimensions(&self) -> (u32, u32) {
+        self.decoder.chunk_dimensions()
+    }
 
-        let full = self.read_band()?;
-        let row_width = self.info.width as usize;
+    /// Read just the containing TIFF strip or tile for small windows. Windows
+    /// spanning multiple chunks retain the full-band fallback.
+    pub fn read_window(&mut self, mut window: RasterWindow) -> Result<RasterBand, RasterIoError> {
+        validate_window(window, self.info.width, self.info.height)?;
+        let (w, h) = self.decoder.chunk_dimensions();
+        let (full, row_width) = if w > 0
+            && h > 0
+            && window.x % w <= w.saturating_sub(window.width)
+            && window.width <= w
+            && window.y % h <= h.saturating_sub(window.height)
+            && window.height <= h
+        {
+            let per_row = self.info.width.div_ceil(w);
+            let index = u32::try_from(
+                u64::from(window.y / h) * u64::from(per_row) + u64::from(window.x / w),
+            )
+            .map_err(|_| RasterIoError::Decode {
+                path: self.path.clone(),
+                message: "TIFF chunk index overflow".into(),
+            })?;
+            let decoded = self
+                .decoder
+                .read_chunk(index)
+                .map_err(|err| RasterIoError::Decode {
+                    path: self.path.clone(),
+                    message: err.to_string(),
+                })?;
+            let (width, height) = self.decoder.chunk_data_dimensions(index);
+            window.x %= w;
+            window.y %= h;
+            validate_window(window, width, height)?;
+            (self.typed_band(decoded)?, width as usize)
+        } else {
+            (self.read_band()?, self.info.width as usize)
+        };
         Ok(match full {
             RasterBand::U8(values) => RasterBand::U8(crop(&values, row_width, window)),
             RasterBand::U16(values) => RasterBand::U16(crop(&values, row_width, window)),

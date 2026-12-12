@@ -11,7 +11,7 @@ use crate::config::BootstrapConfig;
 use crate::db::DbPool;
 use crate::portal_auth::hash_token;
 use anyhow::{Context, Result};
-use tracing::{info, warn};
+use tracing::info;
 
 /// What a bootstrap attempt did, for logging and tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,9 +20,8 @@ pub enum BootstrapOutcome {
     Disabled,
     /// Accounts already exist; nothing seeded.
     AlreadyProvisioned,
-    /// A fresh server was seeded. Carries the plaintext access code so the
-    /// caller can surface it to the operator.
-    Seeded { access_code: String },
+    /// A fresh server was seeded.
+    Seeded,
 }
 
 fn now_rfc3339() -> String {
@@ -89,20 +88,13 @@ pub async fn ensure_bootstrap(pool: &DbPool, config: &BootstrapConfig) -> Result
             .context("seeding demo farm/field")?;
     }
 
-    warn!(
-        access_code = %config.access_code,
+    info!(
         org_id = %config.org_id,
         account_id = %config.account_id,
-        "first-run bootstrap seeded a default account; log in at /portal with this access code and change it before exposing the server"
-    );
-    info!(
-        "bootstrap: open /portal and sign in with access code `{}`",
-        config.access_code
+        "first-run bootstrap seeded a default account. Sign in at /portal with the configured access code"
     );
 
-    Ok(BootstrapOutcome::Seeded {
-        access_code: config.access_code.clone(),
-    })
+    Ok(BootstrapOutcome::Seeded)
 }
 
 /// Add the labelled sample field to an existing local account. Existing rows
@@ -219,7 +211,7 @@ mod tests {
         let cfg = BootstrapConfig::default();
 
         let first = ensure_bootstrap(&pool, &cfg).await.unwrap();
-        assert!(matches!(first, BootstrapOutcome::Seeded { .. }));
+        assert_eq!(first, BootstrapOutcome::Seeded);
 
         // The access code must authenticate: its hash is stored.
         let stored: i64 =

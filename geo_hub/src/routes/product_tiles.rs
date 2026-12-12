@@ -148,6 +148,7 @@ fn product_cache_component(product_id: &str) -> String {
 }
 
 pub async fn catalog_product_web_tile(
+    identity: super::portal::OptionalPortalIdentity,
     Path((product_id, z, x, y_segment)): Path<(String, u8, u32, String)>,
     State(state): State<AppState>,
 ) -> AppResult<Response> {
@@ -162,6 +163,16 @@ pub async fn catalog_product_web_tile(
         .map_err(|err| AppError::Anyhow(err.into()))?
         .ok_or(AppError::NotFound)?;
 
+    if !matches!(product.status.as_str(), "registered" | "published") {
+        return Err(AppError::NotFound);
+    }
+    if let Some(org) = identity.org_id() {
+        if let Some(field) = &product.field_id {
+            super::portal::owned_field(&state, org, field).await?;
+        } else if let Some(farm) = &product.farm_id {
+            super::portal::owned_farm(&state, org, farm).await?;
+        }
+    }
     let true_color = is_true_color_kind(&product.kind);
 
     // A single-band product tiles from its own GeoTIFF; a true-color composite
@@ -241,7 +252,7 @@ pub async fn catalog_product_web_tile(
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
     headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=86400, immutable"),
+        HeaderValue::from_static("private, no-store"),
     );
     Ok((headers, Body::from(bytes)).into_response())
 }

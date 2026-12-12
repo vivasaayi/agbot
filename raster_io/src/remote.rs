@@ -173,6 +173,20 @@ pub struct RemoteCogReader {
     decoders: DecoderRegistry,
 }
 
+/// Resolve public Sentinel COGs over HTTPS. Generic URL inference treats this
+/// bucket as authenticated S3 even when Earth Search supplies an HTTPS URL.
+pub fn resolve_cog_url(url: &url::Url) -> object_store::Result<(Box<dyn ObjectStore>, ObjectPath)> {
+    const SENTINEL: &str = "https://sentinel-cogs.s3.us-west-2.amazonaws.com/";
+    if url.as_str().starts_with(SENTINEL) {
+        let path = ObjectPath::from_url_path(url.path())?;
+        let store = object_store::http::HttpBuilder::new()
+            .with_url(SENTINEL)
+            .build()?;
+        return Ok((Box::new(store), path));
+    }
+    object_store::parse_url(url)
+}
+
 impl RemoteCogReader {
     /// Open a COG at `location` inside `store`, reading only the TIFF header
     /// and the first (full-resolution) IFD. Overview IFDs are not read.
@@ -211,7 +225,7 @@ impl RemoteCogReader {
         };
         let parsed = url::Url::parse(url).map_err(|err| open_error(err.to_string()))?;
         let (store, object_path) =
-            object_store::parse_url(&parsed).map_err(|err| open_error(err.to_string()))?;
+            resolve_cog_url(&parsed).map_err(|err| open_error(err.to_string()))?;
         Self::open(Arc::from(store), object_path.as_ref()).await
     }
 

@@ -251,7 +251,13 @@ export function renderField(container, fieldId) {
 
     <section class="detail-card">
       <h3>Map</h3>
+      <p class="muted small-note">Compare imagery, map changes and track pixel or zone trends across sensors.</p>
+      <p><a id="fd-atlas">Open field workspace →</a></p>
       <div id="fd-map" class="field-map"><p class="muted">Loading map…</p></div>
+      <div id="fd-pin" hidden>
+        <p class="muted small-note">Tap inside the field to compare satellite readings at one point. Opening the explorer shares that point with the public imagery provider.</p>
+        <a id="fd-pixel-history" target="_blank" rel="noopener noreferrer" hidden></a>
+      </div>
       <div class="map-controls">
         <label class="toggle-row">
           <input type="checkbox" id="fd-ndvi-toggle" disabled>
@@ -310,6 +316,7 @@ export function renderField(container, fieldId) {
     chartHolder: section.querySelector("#fd-chart"),
   };
 
+  section.querySelector("#fd-atlas").href = "/workspace/atlas/?field=" + encodeURIComponent(fieldId);
   loadOverviewAndSections(section, state);
   section.querySelector("#fd-refresh").addEventListener("click", () => {
     loadOverviewAndSections(section, state); loadTimeseries(section, state);
@@ -333,6 +340,8 @@ async function loadOverviewAndSections(section, state) {
   state.overviewLoading = true;
   const refresh = section.querySelector("#fd-refresh");
   refresh.disabled = true;
+  section.querySelector("#fd-pin").hidden = true;
+  section.querySelector("#fd-pixel-history").hidden = true;
   state.map?.remove();
   state.map = null;
   try {
@@ -427,6 +436,24 @@ async function setupMap(section, state, overview) {
     .polygon(latlngs, { color: "#1b5e20", weight: 2, fillOpacity: 0.08 })
     .addTo(map);
   map.fitBounds(polygon.getBounds(), { padding: [12, 12] });
+
+  section.querySelector("#fd-pin").hidden = false;
+  const historyLink = section.querySelector("#fd-pixel-history");
+  let marker;
+  polygon.on("click", ({ latlng }) => {
+    const { lat, lng } = latlng.wrap();
+    if (!marker) {
+      marker = leaflet.circleMarker(latlng, {
+        radius: 6, color: "#fff", weight: 2, fillColor: "#bc5427", fillOpacity: 1, interactive: false,
+      }).addTo(map);
+    } else {
+      marker.setLatLng(latlng);
+    }
+    const point = [lat.toFixed(6), lng.toFixed(6)].join(",");
+    historyLink.href = "/#" + new URLSearchParams({ point });
+    historyLink.textContent = "View pixel history at " + point.replace(",", ", ") + " ↗";
+    historyLink.hidden = false;
+  });
 
   const layer = overview.latest_layer;
   if (!layer) {
