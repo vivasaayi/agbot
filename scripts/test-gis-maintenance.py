@@ -198,6 +198,39 @@ class Staging(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check()
 
+    def test_hosted_cannot_write_to_legacy_volume(self):
+        self.artifact["Config"]["Labels"]["com.aruviatlas.gis.features"] = "hosted"
+        self.info["Config"]["Env"].extend(
+            [
+                "GEO_HUB__DATABASE_URL=postgres://private",
+                "GEO_HUB__STORAGE__POSTGIS_URL_FILE=/reader.url",
+                "AGBOT_APPLIANCE_URL_FILE=/writer.url",
+            ]
+        )
+        old = self.info["Mounts"].pop(0)
+        self.info["Mounts"].append(
+            dict(
+                Type="volume",
+                Name="agbot-gis-staging_socket",
+                Destination="/run/gis",
+                RW=False,
+            )
+        )
+        for url in ("/writer.url", "/reader.url"):
+            self.info["Mounts"].append(
+                dict(
+                    Type="bind",
+                    Source="/home/dockerapps/.local/share/work-environments/agbot-gis-staging"
+                    + url,
+                    Destination=url,
+                    RW=False,
+                )
+            )
+        self.check()
+        self.info["Mounts"].append(old)
+        with self.assertRaises(ValueError):
+            self.check()
+
     def test_rejects_drift(self):
         for key, value in [
             ("Image", "sha256:" + "0" * 64),

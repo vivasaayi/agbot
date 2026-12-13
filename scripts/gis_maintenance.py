@@ -154,40 +154,35 @@ def staging_report(container, artifact, image, revision, platform):
     if container["NetworkSettings"].get("Ports") != expected:
         raise CheckFailed("unexpected published ports")
     env = dict(item.split("=", 1) for item in container["Config"]["Env"])
+    hosted = artifact["Config"]["Labels"].get("com.aruviatlas.gis.features") == "hosted"
+    expected_mounts = {("volume", "/opt/agbot/data", project + "_artifacts", True)}
+    if not hosted:
+        expected_mounts.add(("volume", "/opt/agbot/db", project + "_database", True))
+        if "AGBOT_APPLIANCE_URL_FILE" in env:
+            raise CheckFailed("unexpected writer")
+    elif (
+        env.get("AGBOT_APPLIANCE_URL_FILE") != "/writer.url"
+        or env.get("GEO_HUB__DATABASE_URL") != "postgres://private"
+    ):
+        raise CheckFailed("missing hosted writer")
+    if hosted or "GEO_HUB__STORAGE__POSTGIS_URL_FILE" in env:
+        if env.get("GEO_HUB__STORAGE__POSTGIS_URL_FILE") != "/reader.url":
+            raise CheckFailed("unexpected reader")
+        expected_mounts.add(("volume", "/run/gis", "agbot-gis-staging_socket", False))
+        root = "/home/dockerapps/.local/share/work-environments/agbot-gis-staging"
+        for url in (["/reader.url", "/writer.url"] if hosted else ["/reader.url"]):
+            expected_mounts.add(("bind", url, root + url, False))
     mounts = container["Mounts"]
-    if "GEO_HUB__STORAGE__POSTGIS_URL_FILE" in env:
-        extra = {
-            (
-                m["Type"],
-                m["Destination"],
-                m.get("Name") if m["Type"] == "volume" else m.get("Source"),
-            )
-            for m in mounts
-            if not m["RW"]
-        }
-        if (
-            len(mounts) != 4
-            or env["GEO_HUB__STORAGE__POSTGIS_URL_FILE"] != "/reader.url"
-            or extra
-            != {
-                ("volume", "/run/gis", "agbot-gis-staging_socket"),
-                (
-                    "bind",
-                    "/reader.url",
-                    "/home/dockerapps/.local/share/work-environments/agbot-gis-staging/reader.url",
-                ),
-            }
-        ):
-            raise CheckFailed("unexpected GIS connection mounts")
-        mounts = [m for m in mounts if m["RW"]]
-    if len(mounts) != 2 or {
-        (m["Destination"], m["Name"])
+    actual = {
+        (
+            m["Type"],
+            m["Destination"],
+            m.get("Name") if m["Type"] == "volume" else m.get("Source"),
+            m["RW"],
+        )
         for m in mounts
-        if m["Type"] == "volume" and m["RW"]
-    } != {
-        ("/opt/agbot/db", project + "_database"),
-        ("/opt/agbot/data", project + "_artifacts"),
-    }:
+    }
+    if len(mounts) != len(expected_mounts) or actual != expected_mounts:
         raise CheckFailed("unexpected storage")
     if (
         env.get("GEO_HUB__SECURITY__REQUIRE_SESSION") != "true"

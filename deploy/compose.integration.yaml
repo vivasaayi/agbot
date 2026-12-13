@@ -15,6 +15,7 @@ services:
       GEO_HUB__STORAGE__POSTGIS_URL_FILE: /reader.url
       AGBOT_APPLIANCE_URL_FILE: /writer.url
       GEO_HUB__PIPELINE__ENABLED: "true"
+    tmpfs: ['/opt/agbot/db:ro,nosuid,nodev,noexec,size=1m']
     volumes:
       - gis_socket:/run/gis:ro
       - ${WORK_ENV_STATE_ROOT:-${HOME}/.local/share/work-environments}/agbot-gis-integration/reader.url:/reader.url:ro

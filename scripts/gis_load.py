@@ -103,12 +103,14 @@ def docker(*args, **options):
 
 
 @contextmanager
-def appliance(image, snapshot, tokens):
+def appliance(image, snapshot, tokens, baseline=None):
     """Create anonymous storage and a short-lived network for this test only."""
     name = "gis-load-" + secrets.token_hex(8)
     reader = secrets.token_hex(32)
     with ExitStack() as scope:
-        cmd, _ = scope.enter_context(ephemeral_database(expose=True))
+        cmd, uri = scope.enter_context(
+            ephemeral_database(expose=True, memory_mib=2048 if baseline else 512)
+        )
         network = docker("network", "create", name)
         scope.callback(docker, "network", "rm", network)
         db_container = cmd[3]
@@ -144,7 +146,13 @@ def appliance(image, snapshot, tokens):
             "-e",
             "GEO_HUB__PIPELINE__ENABLED=false",
             "-e",
-            "GEO_HUB__DATABASE_URL=sqlite:///opt/agbot/db/load.db",
+            (
+                "GEO_HUB__DATABASE_URL=postgres://private"
+                if baseline
+                else "GEO_HUB__DATABASE_URL=sqlite:///opt/agbot/db/load.db"
+            ),
+            "-e",
+            "AGBOT_APPLIANCE_URL_FILE=/opt/agbot/db/writer",
             "-e",
             "GEO_HUB__STORAGE__POSTGIS_URL_FILE=/opt/agbot/data/reader",
             image,
@@ -155,11 +163,43 @@ def appliance(image, snapshot, tokens):
         )
         scope.callback(docker, "rm", "-fv", app)
         helper = ["run", "--rm", "--network", "none", "--volumes-from", app]
-        docker(*helper, image, "geo_hub", "migrate")
-        docker("cp", app + ":/opt/agbot/db/geo_hub.db", str(snapshot))
+        docker(*helper, baseline or image, "geo_hub", "migrate")
+        docker(*helper, baseline or image, "geo_hub", "backup", "/opt/agbot/db/seed.db")
+        docker("cp", app + ":/opt/agbot/db/seed.db", str(snapshot))
         seed(snapshot, tokens)
         snapshot = snapshot.with_name("load.db")
-        if refresh(snapshot, cmd) != (ORGS * FIELDS, 0, ORGS):
+        if baseline:
+            import psycopg
+            from appliance_migration import migrate
+
+            password = secrets.token_hex(32)
+            db = scope.enter_context(psycopg.connect(uri, autocommit=True))
+            db.execute(Path("scripts/raster_authority.sql").read_text())
+            db.execute("CREATE ROLE gis_sync NOLOGIN")
+            for org in range(ORGS):
+                db.execute(
+                    "INSERT INTO raster.principals VALUES (%s,%s)",
+                    (f"loader{org}", f"org-{org}"),
+                )
+            # A fixture can contain several organizations, unlike the
+            # single-organization deployment helper. Apply the same schema directly.
+            migrate(snapshot, db, apply=True)
+            db.execute(Path("scripts/hosted_spatial.sql").read_text())
+            db.execute(f"CREATE ROLE gis_writer LOGIN PASSWORD '{password}'")
+            db.execute(
+                "GRANT USAGE ON SCHEMA appliance TO gis_writer; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA appliance TO gis_writer; GRANT USAGE ON ALL SEQUENCES IN SCHEMA appliance TO gis_writer"
+            )
+            db.execute("ANALYZE appliance.time_series_points")
+            docker(
+                *helper,
+                "-i",
+                image,
+                "sh",
+                "-c",
+                "umask 077; cat >db/writer",
+                input=f"postgresql://gis_writer:{password}@projection/postgres",
+            )
+        elif refresh(snapshot, cmd) != (ORGS * FIELDS, 0, ORGS):
             raise ValueError("unexpected spatial projection")
         subprocess.run(
             cmd,
@@ -177,8 +217,9 @@ def appliance(image, snapshot, tokens):
             "umask 077; cat >data/reader",
             input=f"postgresql://load_reader:{reader}@projection/postgres",
         )
-        with snapshot.open("rb") as src:
-            docker(*helper, "-i", image, "sh", "-c", "cat >db/load.db", stdin=src)
+        if not baseline:
+            with snapshot.open("rb") as src:
+                docker(*helper, "-i", image, "sh", "-c", "cat >db/load.db", stdin=src)
         docker("start", app)
         port = int(docker("port", app, "8080/tcp").split(":")[-1])
         for _ in range(100):
@@ -192,7 +233,7 @@ def appliance(image, snapshot, tokens):
             time.sleep(0.2)
         else:
             raise RuntimeError("Geo Hub startup failed")
-        yield port, app
+        yield port, app, db if baseline else None
 
 
 DATES = [
@@ -344,6 +385,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", help="Locally built appliance image")
     parser.add_argument("--cycles", type=int, default=512)
+    parser.add_argument(
+        "--sqlite-image",
+        help="Create the v6 source for a hosted run using this legacy appliance",
+    )
     args = parser.parse_args()
     if args.cycles < 1:
         parser.error("cycles must be positive")
@@ -357,18 +402,26 @@ if __name__ == "__main__":
     info = json.loads(docker("image", "inspect", "--", args.image))[0]
     tokens = [secrets.token_hex(32) for _ in range(CLIENTS)]
     with tempfile.TemporaryDirectory() as folder:
-        with appliance(info["Id"], Path(folder) / "seed.db", tokens) as (port, app):
+        with appliance(
+            info["Id"], Path(folder) / "seed.db", tokens, args.sqlite_image
+        ) as (port, app, hosted):
             report = measure(port, tokens, args.cycles)
-            docker("exec", app, "geo_hub", "backup", "/opt/agbot/db/check.db")
-            check = Path(folder) / "check.db"
-            docker("cp", app + ":/opt/agbot/db/check.db", str(check))
-            with closing(sqlite3.connect(check)) as db:
-                writes, distinct = db.execute(
-                    "SELECT count(*),count(DISTINCT note) FROM field_activities"
+            if hosted:
+                writes, distinct = hosted.execute(
+                    "SELECT count(*),count(DISTINCT note) FROM appliance.field_activities"
                 ).fetchone()
+            else:
+                docker("exec", app, "geo_hub", "backup", "/opt/agbot/db/check.db")
+                check = Path(folder) / "check.db"
+                docker("cp", app + ":/opt/agbot/db/check.db", str(check))
+                with closing(sqlite3.connect(check)) as db:
+                    writes, distinct = db.execute(
+                        "SELECT count(*),count(DISTINCT note) FROM field_activities"
+                    ).fetchone()
             report["persisted_writes"] = writes
             report["passed"] &= writes == distinct == CLIENTS * args.cycles
     report.update(
+        backend="postgres" if args.sqlite_image else "sqlite",
         image=info["Id"],
         revision=info["Config"]["Labels"]["org.opencontainers.image.revision"],
         architecture=info["Architecture"],

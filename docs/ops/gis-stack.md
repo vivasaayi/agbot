@@ -4,7 +4,11 @@ Use the worker Dockerfile in deploy/gis from a reviewed revision. The
 AMD64 worker and the PostGIS and RustFS images must pass disposable
 integration before applying the infra staging playbook. Use the same
 worker image ID in both environments. The staged activation is additive.
-The app still uses its existing database until the hosted writer is enabled.
+The bootstrap steps below apply only before the first hosted cutover.
+For an existing hosted deployment keep the writer in PostgreSQL. Never
+rerun the SQLite import or bring the legacy projection service back online.
+
+## First installation
 
 1. Take and restore-test paired database and data backups. Use a closed
    Geo Hub v6 snapshot, owned by one organization, on the trusted Mac.
@@ -44,3 +48,21 @@ serving schema to retry a failed check. An app rollback cannot reverse
 writes. Retain the original image, configuration, and verified restore
 set for each environment. Before a hosted write cutover, quiesce writers
 and prove row parity at the point of transition.
+
+## Hosted operation
+
+Build the app with GIS_FEATURES=hosted and the worker at the same revision.
+Exercise both against a restored staging copy before deployment. For the
+first transition, provide the verified pre-cutover generation ID as
+gis_recovery_id and the private directory and worker image as gis_private
+and gis_image to the staging deploy playbook. Review check mode first.
+The playbook stops the legacy writer and runs deploy/gis/cutover.sh.
+The script retains the previous schema for inspection. After new writes,
+recover from a verified hosted dump, never from the retained snapshot.
+
+Integration uses compose.yaml, compose.mac.yaml and compose.hosted.yaml
+in order. Staging omits the Mac override. Keep the active and hosted
+profiles enabled. Verify two workers, the publisher, PostGIS and RustFS
+are healthy. Check that the app has the read-only connection files and
+socket and no SQLite volume. Verify authenticated searches after restart.
+Run the hosted backup and restore drill described in staging-recovery.md.

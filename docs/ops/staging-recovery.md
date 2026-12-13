@@ -1,5 +1,9 @@
 # Encrypted staging recovery
 
+Scheduling is disabled by default. Run a manual hosted backup after
+cutover and after significant changes. The daily target below only
+applies if scheduling is separately enabled.
+
 When installed and enabled, the Mac pulls a backup from the Square Brothers VPS at 03:15 local time every
 day when the user agent, Docker Desktop and SSH identity are available. There
 is no inbound connection to the Mac and no backup key or deletion authority
@@ -47,7 +51,7 @@ its generations before provisioning a new key.
 ## Verify and enable the schedule
 
 ```sh
-"$py" -B scripts/staging_recovery.py backup
+"$py" -B scripts/staging_recovery.py backup --hosted
 plist=$("$py" -B deploy/recovery/launchagent.py)
 plutil -lint "$plist"
 launchctl bootstrap "gui/$(id -u)" "$plist"
@@ -68,7 +72,9 @@ Updating the checkout alone leaves the existing job pinned.
 
 ## What is verified
 
-The five SSH streams are an online Geo Hub SQLite snapshot, the appliance
+Hosted backups verify the running app label and record a PostgreSQL
+writer marker. Legacy installations omit --hosted and capture an online
+SQLite snapshot instead. The remaining four streams cover the appliance
 data tree, a full PostgreSQL custom-format dump, a single-node RustFS data
 archive including version metadata and both staging configurations. Every
 stream uses AES-256-GCM with a random 12-byte nonce, the generation and
@@ -77,7 +83,8 @@ nonce, ciphertext and tag in that order. Keep the directory name intact.
 Decrypted staging files exist temporarily in private working directories.
 Inspect scratch directories after an abrupt termination.
 
-Every run checks SQLite integrity, referenced files and catalog digests,
+Every run checks referenced files and catalog digests against the
+authoritative database (including SQLite integrity on legacy sets),
 restores PostgreSQL into a disposable network-isolated cluster with NOLOGIN
 roles, checks raster row security, then opens the restored RustFS archive on
 a random loopback port and reads every pinned asset version. The drill
@@ -114,8 +121,9 @@ the restored credential files, as sensitive.
 On a **new isolated target**, recreate the staging account and networks via
 infrastructure automation. Start with empty volumes and keep writers off.
 Restore the private configuration with the expected permissions for each
-mount. Recover the SQLite file and data tree at their original appliance
-paths. Initialize an empty PostgreSQL database from template0 and provision
+mount. Recover the data tree at its original appliance path. Only legacy
+sets require a SQLite file. Hosted sets require the gis_writer role and
+the hosted build with its private connection files. Initialize an empty PostgreSQL database from template0 and provision
 the group and service roles from reviewed infrastructure. Use
 `pg_restore --exit-on-error --single-transaction --no-owner` with
 `postgres.dump`. The dump contains schema and data. Cluster login credentials

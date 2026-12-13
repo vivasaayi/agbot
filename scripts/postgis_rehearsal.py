@@ -14,7 +14,7 @@ IMAGE = "postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d57
 
 
 @contextmanager
-def ephemeral_database(*, expose=False):
+def ephemeral_database(*, expose=False, memory_mib=512):
     """Optional random loopback port for native API tests. Never print the DSN."""
     password = secrets.token_hex(32)
     name = "agbot-postgis-test-" + secrets.token_hex(6)
@@ -31,7 +31,7 @@ def ephemeral_database(*, expose=False):
             "--name",
             name,
             "--tmpfs",
-            "/var/lib/postgresql/data:rw,size=512m",
+            f"/var/lib/postgresql/data:rw,size={int(memory_mib)}m",
             "-e",
             "POSTGRES_PASSWORD",
             IMAGE,

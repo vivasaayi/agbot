@@ -28,6 +28,7 @@ PARTS = (
     "objects.tar.gz",
     "config.tar.gz",
 )
+HOSTED_PARTS = ("writer", *PARTS[1:])
 GENERATION = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{16}")
 SSH = [
     "ssh",
@@ -52,7 +53,7 @@ SSH = [
 ]
 
 
-def sources():
+def sources(hosted=False):
     # Only the rootless staging daemon and the two named projects are in scope.
     prefix = """set -eu
 uid=$(id -u dockerapps)
@@ -63,8 +64,7 @@ dc() { sudo -n -u dockerapps env XDG_RUNTIME_DIR=/run/user/$uid DOCKER_HOST=unix
         container = f"{project}-{service}-1"
         return [
             *SSH,
-            prefix
-            + f"""
+            prefix + f"""
 id=$(dc inspect -f '{{{{.Id}}}}' {container})
 test "$(dc inspect -f '{{{{index .Config.Labels "com.docker.compose.project"}}}}' "$id")" = {project}
 test "$(dc inspect -f '{{{{index .Config.Labels "com.docker.compose.service"}}}}' "$id")" = {service}
@@ -72,7 +72,7 @@ test "$(dc inspect -f '{{{{index .Config.Labels "com.docker.compose.service"}}}}
         ]
 
     temp = "/tmp/dr-" + secrets.token_hex(16) + ".db"
-    return {
+    commands = {
         "geo_hub.db": remote(
             APP,
             "app",
@@ -96,6 +96,21 @@ dc exec "$id" cat {temp}""",
             + f"{APP}/environment.env {GIS}",
         ],
     }
+
+    if hosted:
+        del commands["geo_hub.db"]
+        # Require the running container to be the hosted release.
+        return {
+            "writer": remote(
+                APP,
+                "app",
+                """
+test "$(dc inspect -f '{{index .Config.Labels "com.aruviatlas.gis.features"}}' "$id")" = hosted
+printf postgres""",
+            ),
+            **commands,
+        }
+    return commands
 
 
 def encrypt(source, dest, key, identity):
@@ -140,7 +155,8 @@ def restore(folder, key, dest):
     if folder.is_symlink() or not GENERATION.fullmatch(folder.name):
         raise ValueError("unexpected backup name")
     with staging(dest) as work:
-        for part in PARTS:
+        parts = HOSTED_PARTS if (folder / "writer.gcm").exists() else PARTS
+        for part in parts:
             decrypt(
                 folder / (part + ".gcm"), work / part, key, folder.name + "/" + part
             )
@@ -180,14 +196,17 @@ def private(path):
 
 
 def retain(vault, keep=14):
-    expected = {p + ".gcm" for p in PARTS} | {"verified.json"}
+    expected = [
+        {p + ".gcm" for p in parts} | {"verified.json"}
+        for parts in (PARTS, HOSTED_PARTS)
+    ]
     backups = sorted(
         p
         for p in vault.iterdir()
         if GENERATION.fullmatch(p.name)
         and not p.is_symlink()
         and p.is_dir()
-        and {child.name for child in p.iterdir()} == expected
+        and {child.name for child in p.iterdir()} in expected
         and all(child.is_file() and not child.is_symlink() for child in p.iterdir())
     )
     for folder in backups[:-keep]:
@@ -199,7 +218,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="action", required=True)
     sub.add_parser("init")
-    sub.add_parser("backup")
+    sub.add_parser("backup").add_argument("--hosted", action="store_true")
     check = sub.add_parser("drill")
     check.add_argument("id")
     check.add_argument("--recover-to", type=Path)
@@ -225,7 +244,7 @@ def main():
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args.action == "backup":
-            report = collect(VAULT, key, sources())
+            report = collect(VAULT, key, sources(args.hosted))
             retain(VAULT)
         else:
             if not GENERATION.fullmatch(args.id):
@@ -245,7 +264,7 @@ if __name__ == "__main__":
             exc.cmd[0]
             if isinstance(exc, subprocess.CalledProcessError)
             and isinstance(exc.cmd, list)
-            and exc.cmd[0] in PARTS
+            and exc.cmd[0] in (*PARTS, "writer")
             else ""
         )
         print("Staging recovery failed", type(exc).__name__, stage, file=sys.stderr)

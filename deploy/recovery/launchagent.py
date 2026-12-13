@@ -50,6 +50,7 @@ def prepare(home, python, docker):
                     "-B",
                     str(target / FILES[0]),
                     "backup",
+                    "--hosted",
                 ],
                 "EnvironmentVariables": {
                     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:" + str(Path(docker).parent)

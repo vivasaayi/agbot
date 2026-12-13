@@ -5,7 +5,7 @@ closed SQLite backup into the private PostgreSQL schema `appliance`. The
 raster and spatial projection schemas remain separate. The importer never
 changes Geo Hub's connection settings or the original backup. A successful
 copy represents one instant. Geo Hub continues to write SQLite until a
-PostgreSQL application build takes ownership.
+PostgreSQL application build takes ownership. See [hosted operation](gis-stack.md#hosted-operation) for the transition and verification steps.
 
 ## Prerequisites
 

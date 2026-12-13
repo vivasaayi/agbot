@@ -1,5 +1,6 @@
 """Validate a decrypted AGBot backup against disposable PostGIS and RustFS."""
 
+import json
 import os
 import secrets
 import subprocess
@@ -11,7 +12,7 @@ from pathlib import Path
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ConnectionClosedError, EndpointConnectionError
-from gis_recovery import sha256, tree, validate
+from gis_recovery import sha256, tree, validate, validate_artifacts
 from postgis_rehearsal import ephemeral_database
 from raster_recovery import verify_objects
 
@@ -120,7 +121,12 @@ def drill(work):
         "/opt/agbot/" + path.relative_to(work).as_posix(): sha256(path)
         for path in tree(work / "data")
     }
-    external = validate(work / "geo_hub.db", artifacts, landsat_references=True)
+    hosted = (work / "writer").is_file()
+    if hosted:
+        if (work / "writer").read_bytes() != b"postgres":
+            raise ValueError("unexpected backup engine")
+    else:
+        external = validate(work / "geo_hub.db", artifacts, landsat_references=True)
     if "POSTGRES_PASSWORD=" not in (work / APP / "environment.env").read_text():
         raise ValueError("missing appliance configuration")
     envfiles = list((work / GIS).rglob("objects.env"))
@@ -145,6 +151,7 @@ def drill(work):
             "gis_load",
             "gis_worker",
             "gis_reader",
+            "gis_writer",
             "gis_sync",
             "raster_loader",
             "raster_worker",
@@ -176,6 +183,25 @@ def drill(work):
             "SELECT obj_description('appliance'::regnamespace,'pg_namespace')"
         ).startswith("agbot-v6:"):
             raise ValueError("missing migration stamp")
+        if hosted:
+            if (
+                tables != 127
+                or query("SELECT to_regclass('hosted.fields') IS NOT NULL") != "t"
+            ):
+                raise ValueError("incomplete hosted database")
+            rows = query(
+                "SELECT json_build_array(path,parameters_json,checksum_sha256,kind) FROM appliance.catalog_products"
+            )
+            external = validate_artifacts(
+                (json.loads(line) for line in rows.splitlines()), artifacts
+            )
+            if (
+                query(
+                    "SET ROLE agbot_reader; SET agbot.org=''; SELECT count(*) FROM hosted.fields"
+                )
+                != "0"
+            ):
+                raise ValueError("unscoped farm access")
         count = int(query("SELECT count(*) FROM raster.assets"))
         if (
             query(

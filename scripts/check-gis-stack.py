@@ -32,18 +32,18 @@ def check(port, expected):
     )["token"]
     try:
         headers["Authorization"] = "Bearer " + token
-        fields = request(search + "fields")["ids"]
-        products = request(search + "products")["ids"]
+        fields = request(search + "fields&limit=500")["ids"]
+        products = request(search + "products&limit=500")["ids"]
         count = 0
         for field in fields:
-            rows = request(search + "rasters&field_id=" + quote(field, safe=""))[
-                "items"
-            ]
+            rows = request(
+                search + "rasters&limit=500&field_id=" + quote(field, safe="")
+            )["items"]
             count += len(rows)
         print(
             f"Hosted search: {len(fields)} fields, {len(products)} geographic products, {count} ready rasters"
         )
-        if not fields or count != expected:
+        if count != expected:
             raise RuntimeError("unexpected visibility or raster count")
     finally:
         request("/api/portal/logout", {})

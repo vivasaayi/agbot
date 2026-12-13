@@ -29,8 +29,8 @@ normal projection importer and a dedicated, restricted PostGIS reader login.
   records one scouting visit and requests a different tenant's field once.
   Callers must receive the exact owned field IDs, history timestamps, source
   order and continuation cursor. Foreign fields must return HTTP 404.
-- A final online Geo Hub backup must contain all 16,384 unique scouting visits
-  without duplicates. The measured interval excludes fixture setup and backup.
+- Check all 16,384 unique scouting visits in PostgreSQL for hosted runs
+  or in a final Geo Hub backup for legacy runs. The measured interval excludes fixture setup and backup.
 - The JSON report includes nearest-rank latency percentiles by route, successful
   requests per second and errors. Latency includes HTTP, JSON decoding and
   validation. An expected denial is successful. There are no retries.
@@ -39,10 +39,10 @@ normal projection importer and a dedicated, restricted PostGIS reader login.
   no response errors and matching persisted writes. A failed gate exits nonzero.
   Use `--cycles 1` only for a smoke test.
 
-The closed-loop driver measures one local appliance with SQLite history and
-PostGIS spatial search. It does not establish capacity under sustained fixed
-arrival rates, VPS ingress, object reads, distributed processing, an all-Postgres
-application or a particular customer traffic forecast. Rerun against the selected
+The closed-loop driver measures one local appliance with PostGIS spatial search
+and either SQLite or PostgreSQL history. It does not establish capacity under sustained fixed
+arrival rates, VPS ingress, object reads, distributed processing
+or a particular customer traffic forecast. Rerun against the selected
 candidate after changing storage paths. Keep load off shared environments.
 
 ## Local measurements on 2026-12-13
@@ -81,3 +81,20 @@ python3 -B scripts/gis_load.py agbot-staging:4c375dfdcd9050b14bf33e4e1fed8eccb59
 | Scouting writes | 131,072 | 8.92 | 19.38 | 42.04 |
 | Cross-tenant denials | 131,072 | 6.09 | 12.84 | 25.13 |
 | All | 1,048,576 | 9.23 | 17.16 | 30.12 |
+
+## Hosted PostgreSQL run on 2026-12-13
+
+Use the recovery Python environment with psycopg installed. The legacy
+image creates the source fixture. The driver migrates it before starting
+the hosted server and measures only the hosted workload.
+
+```sh
+~/.local/share/agbot-staging-recovery/venv/bin/python -B scripts/gis_load.py \
+  agbot:f612d4a2ac5742bfbc113fd71a9dbbe45a8755fc \
+  --sqlite-image agbot:4c375dfdcd9050b14bf33e4e1fed8eccb5941093 --cycles 4096
+```
+
+On local ARM64 with 32 clients the hosted app served 1,048,576 requests
+in 266.23 seconds (3,938.61 per second, p95 14.35 ms, p99 21.34 ms).
+All route gates passed with zero errors. PostgreSQL contained all
+131,072 distinct scouting writes.

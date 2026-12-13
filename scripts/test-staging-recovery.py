@@ -80,10 +80,17 @@ class Recovery(unittest.TestCase):
         plist = stage(self.root, "/python", "/bin/docker")
         job = plistlib.loads(plist.read_bytes())
         self.assertEqual(job["StartCalendarInterval"], {"Hour": 3, "Minute": 15})
-        self.assertEqual(job["ProgramArguments"][-1], "backup")
-        self.assertTrue(Path(job["ProgramArguments"][-2]).is_file())
+        self.assertEqual(job["ProgramArguments"][-2:], ["backup", "--hosted"])
+        self.assertTrue(Path(job["ProgramArguments"][-3]).is_file())
         with self.assertRaises(FileExistsError):
             stage(self.root, "/python", "/bin/docker")
+
+    def test_hosted_backup_uses_dump_instead_of_legacy_database(self):
+        commands = sources(True)
+        self.assertNotIn("geo_hub.db", commands)
+        self.assertIn("pg_dump", commands["postgres.dump"][-1])
+        self.assertIn("com.aruviatlas.gis.features", commands["writer"][-1])
+        subprocess.run(["sh", "-n", "-c", commands["writer"][-1]], check=True)
 
     def test_fixed_sources(self):
         commands = sources()
