@@ -1,8 +1,8 @@
 # Track 1
 
-Batch track1. Source hash 0a61a597496c77146b914b66e4151da1a6cd412b137db82c21a14c0a1118cd3a. Last implementation c01a05e74f909db69b9c1fb827ef0d076fcdef97.
+Batch track1. Source hash 0a61a597496c77146b914b66e4151da1a6cd412b137db82c21a14c0a1118cd3a. Last implementation ef5161ddd1348a664e7772f170796d46366697da.
 
-Storage 32aeb45 and infra 38507ce. All five lanes implemented. 761 Geo Hub tests passed, 5 ignored. Hosted farmer workflow passed. Two worker leases, restored 127 tables, 11 objects, 32 files and 80 provider references locally. Million request isolated mixed load passed.
+Integration and VPS staging deployed f612d4a with infra 1a874aa. Verified PostgreSQL-only app after restart, two leased workers on one VPS and hosted encrypted restore of 127 tables, 32 artifacts, 11 objects and 80 provider links. Ansible deploy and verify-host passed. Public staging and authenticated Atlas/workspace passed on separate reruns after rate limiting and browser timing failures. 35 operator tests passed. Isolated ARM64 hosted workload passed 1048576 requests, zero errors, 131072 verified writes.
 
-Verify live GIS storage then build the hosted runtime, switch integration and staging, verify data and encrypted restore.
+Keep manual hosted backups current. Separate decisions remain for key escrow, host reboot, multi-host resilience and production.
 Production unchanged. Backup scheduling disabled by request. Physical sensor validation is separate.
