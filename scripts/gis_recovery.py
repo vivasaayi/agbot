@@ -44,19 +44,41 @@ def staging(dest):
         folder.rename(dest)
 
 
-def validate(db_path, artifacts):
+def validate(db_path, artifacts, *, landsat_references=False):
+    external = 0
     with closing(
         sqlite3.connect(db_path.as_uri() + "?mode=ro&immutable=1", uri=True)
     ) as db:
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError("database integrity check failed")
         db.execute("SELECT field_id, owner FROM fields LIMIT 0")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(catalog_products)")}
+        kind_column = "kind" if landsat_references and "kind" in columns else "NULL"
         rows = db.execute(
-            "SELECT path, parameters_json, checksum_sha256 FROM catalog_products"
+            f"SELECT path, parameters_json, checksum_sha256, {kind_column} FROM catalog_products"
         )
-        for path, params, checksum in rows:
+        for path, params, checksum, kind in rows:
             bands = json.loads(params).get("bands", {})
             refs = [(path, checksum)] if path else []
+            # Landsat source band references point to the provider. Only the
+            # local scene manifest and derived products belong to the appliance.
+            if (
+                kind
+                in {
+                    "band_red",
+                    "band_nir08",
+                    "band_qa_aerosol",
+                    "band_qa_pixel",
+                    "band_qa_radsat",
+                }
+                and checksum is None
+                and path
+                and path.startswith("s3://usgs-landsat/collection02/level-2/")
+                and path.endswith(".TIF")
+                and ".." not in path
+            ):
+                external += 1
+                refs = []
             if isinstance(bands, dict):
                 refs.extend(
                     (bands[k], None) for k in ("red", "green", "blue") if k in bands
@@ -65,6 +87,8 @@ def validate(db_path, artifacts):
                 actual = artifacts.get(str(Path(name).resolve()))
                 if not actual or (expected and actual != expected.lower()):
                     raise ValueError("catalog artifact missing or checksum mismatch")
+
+    return external
 
 
 def snapshot(database, roots, dest):

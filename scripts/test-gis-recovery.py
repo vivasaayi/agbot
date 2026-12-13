@@ -42,6 +42,28 @@ class Recovery(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             recover(self.bundle, digest, self.target)
 
+    def test_provider_references_are_explicit_and_never_local_artifacts(self):
+        from gis_recovery import validate
+
+        with sqlite3.connect(self.db) as db:
+            db.execute("ALTER TABLE catalog_products ADD COLUMN kind TEXT")
+            db.execute(
+                "UPDATE catalog_products SET kind='band_red', path='s3://usgs-landsat/collection02/level-2/scene/B4.TIF'"
+            )
+            db.commit()
+            with self.assertRaises(ValueError):
+                validate(self.db, {})
+            self.assertEqual(validate(self.db, {}, landsat_references=True), 1)
+            for change in [
+                "kind='ndvi'",
+                "kind='band_red',checksum_sha256='bad'",
+                "checksum_sha256=NULL,path='s3://other/band.TIF'",
+            ]:
+                db.execute("UPDATE catalog_products SET " + change)
+                db.commit()
+                with self.assertRaises(ValueError):
+                    validate(self.db, {}, landsat_references=True)
+
     def test_damage_fails_before_publication(self):
         digest = snapshot(self.db, [self.root], self.bundle)
         with self.assertRaises(ValueError):

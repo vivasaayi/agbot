@@ -147,7 +147,9 @@ def source_ids(db):
     return row
 
 
-def refresh(path, cmd, *, rollback=False, expected_generation=None):
+def refresh(
+    path, cmd, *, rollback=False, expected_generation=None, initialize_empty=False
+):
     """Run a single psql transaction. Limit memory to field rows and one product."""
     before = path.stat()
     field_rows = fields(path)
@@ -155,7 +157,7 @@ def refresh(path, cmd, *, rollback=False, expected_generation=None):
         sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
     ) as db:
         source, change = source_ids(db)
-    if not field_rows and expected_generation is None:
+    if not field_rows and expected_generation is None and not initialize_empty:
         raise ValueError("use a populated snapshot for initial import")
     orgs = {r["org"] for r in field_rows}
     product_count = 0
@@ -168,6 +170,20 @@ def refresh(path, cmd, *, rollback=False, expected_generation=None):
         )
 
     with tempfile.TemporaryFile(mode="w+") as stream:
+        if initialize_empty and not field_rows:
+            # Fail under the advisory lock before touching an existing index.
+            marker = "SELECT to_regnamespace('agbot') IS NULL AS initialize"
+            if marker not in head:
+                raise ValueError("missing initialization guard")
+            head = head.replace(
+                marker,
+                """DO $$ BEGIN
+                IF to_regnamespace('agbot') IS NOT NULL THEN
+                    RAISE EXCEPTION 'refusing empty replacement';
+                END IF;
+            END $$;
+            """ + marker,
+            )
         stream.write(head)
         stream.write(
             encode(

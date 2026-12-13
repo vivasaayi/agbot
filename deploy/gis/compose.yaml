@@ -1,0 +1,121 @@
+x-base: &base
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  read_only: true
+  pids_limit: 256
+  mem_limit: 2g
+  tmpfs: ["/tmp:rw,nosuid,nodev,size=256m"]
+x-client: &client
+  <<: *base
+  image: ${GIS_WORKER:?tested worker image required}
+  platform: linux/amd64
+  init: true
+  environment:
+    OPENBLAS_NUM_THREADS: "1"
+    GDAL_CACHEMAX: "128"
+  depends_on:
+    db: {condition: service_healthy}
+    objects: {condition: service_healthy}
+  volumes:
+    - socket:/run/gis:ro
+    - ${GIS_PRIVATE:?}/rustfs.crt:/ca.crt:ro
+services:
+  db:
+    <<: *base
+    platform: linux/amd64
+    image: postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6
+    user: "999:999"
+    network_mode: none
+    command: [postgres, -c, "listen_addresses="]
+    env_file: ${GIS_PRIVATE}/db.env
+    environment:
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - socket:/var/run/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "test \"$$(cat /proc/1/comm)\" = postgres && pg_isready -U postgres"]
+      interval: 5s
+      timeout: 4s
+      retries: 18
+  objects:
+    <<: *base
+    image: rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    env_file: ${GIS_PRIVATE}/objects.env
+    environment:
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_TLS_PATH: /tls
+      RUSTFS_OBS_LOG_DIRECTORY: /tmp
+    volumes:
+      - objects:/data
+      - ${GIS_PRIVATE}/rustfs.crt:/tls/rustfs_cert.pem:ro
+      - ${GIS_PRIVATE}/rustfs.key:/tls/rustfs_key.pem:ro
+    healthcheck:
+      test: [CMD, curl, -fsS, --cacert, /tls/rustfs_cert.pem, https://localhost:9000/health]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  worker:
+    <<: *client
+    env_file: ${GIS_PRIVATE}/worker.env
+    deploy: {replicas: 2}
+    profiles: [active]
+    healthcheck:
+      test: [CMD, python, -B, -c, "import psycopg; psycopg.connect(connect_timeout=3).execute('SELECT 1 FROM raster.principals')"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+  project:
+    <<: *client
+    profiles: [sync]
+    network_mode: none
+    env_file: ${GIS_PRIVATE}/sync.env
+    entrypoint: [python, -B, /srv/gis_sync.py]
+    command: [project]
+    volumes:
+      - socket:/run/gis:ro
+      - database:/opt/agbot/db:ro
+      - ${GIS_PRIVATE}/snapshot.db:/snapshot.db:ro
+    healthcheck:
+      test: [CMD, python, -c, "import os,time,sys; sys.exit(time.time()-os.stat('/tmp/success').st_mtime>180)"]
+      interval: 30s
+      retries: 3
+  publish:
+    <<: *client
+    profiles: [sync]
+    env_file: ${GIS_PRIVATE}/load.env
+    entrypoint: [python, -B, /srv/gis_sync.py]
+    command: [publish]
+    volumes:
+      - socket:/run/gis:ro
+      - database:/opt/agbot/db:ro
+      - artifacts:/opt/agbot/data:ro
+      - ${GIS_PRIVATE}/rustfs.crt:/ca.crt:ro
+    healthcheck:
+      test: [CMD, python, -c, "import os,time,sys; sys.exit(time.time()-os.stat('/tmp/success').st_mtime>1200)"]
+      interval: 30s
+      retries: 3
+  load:
+    <<: *client
+    profiles: [ops]
+    restart: "no"
+    env_file: ${GIS_PRIVATE}/load.env
+    volumes:
+      - socket:/run/gis:ro
+      - ${GIS_PRIVATE}/rustfs.crt:/ca.crt:ro
+      - artifacts:/opt/agbot/data:ro
+      - ${GIS_PRIVATE}/snapshot.db:/snapshot.db:ro
+    command: [migrate, agbot-ndvi, /snapshot.db, /opt/agbot/data]
+networks:
+  default: {internal: true}
+volumes:
+  objects:
+  postgres:
+  socket:
+  database:
+    external: true
+    name: ${GIS_APP_PROJECT:?}_database
+  artifacts:
+    external: true
+    name: ${GIS_APP_PROJECT:?}_artifacts

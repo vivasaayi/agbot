@@ -169,6 +169,35 @@ class Staging(unittest.TestCase):
     def test_valid_staging_evidence(self):
         self.assertEqual(self.check()["project"], self.project)
 
+    def test_private_staging_socket(self):
+        self.info["Config"]["Env"].append(
+            "GEO_HUB__STORAGE__POSTGIS_URL_FILE=/reader.url"
+        )
+        extra = [
+            dict(
+                Type="volume",
+                Name="agbot-gis-staging_socket",
+                Destination="/run/gis",
+                RW=False,
+            ),
+            dict(
+                Type="bind",
+                Source="/home/dockerapps/.local/share/work-environments/agbot-gis-staging/reader.url",
+                Destination="/reader.url",
+                RW=False,
+            ),
+        ]
+        self.info["Mounts"].extend(extra)
+        self.check()
+        for mount in extra:
+            mount["RW"] = True
+            with self.assertRaises(ValueError):
+                self.check()
+            mount["RW"] = False
+        extra[0]["Name"] = "agbot-gis-production_socket"
+        with self.assertRaises(ValueError):
+            self.check()
+
     def test_rejects_drift(self):
         for key, value in [
             ("Image", "sha256:" + "0" * 64),

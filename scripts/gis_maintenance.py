@@ -148,13 +148,38 @@ def staging_report(container, artifact, image, revision, platform):
     if not state.get("Running") or state.get("Health", {}).get("Status") != "healthy":
         raise CheckFailed("unhealthy staging container")
     expected = {
-        str(product["app_port"]) + "/tcp": [
-            {"HostIp": "127.0.0.1", "HostPort": str(product["staging_port"])}
-        ]
+        str(product["app_port"])
+        + "/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(product["staging_port"])}]
     }
     if container["NetworkSettings"].get("Ports") != expected:
         raise CheckFailed("unexpected published ports")
+    env = dict(item.split("=", 1) for item in container["Config"]["Env"])
     mounts = container["Mounts"]
+    if "GEO_HUB__STORAGE__POSTGIS_URL_FILE" in env:
+        extra = {
+            (
+                m["Type"],
+                m["Destination"],
+                m.get("Name") if m["Type"] == "volume" else m.get("Source"),
+            )
+            for m in mounts
+            if not m["RW"]
+        }
+        if (
+            len(mounts) != 4
+            or env["GEO_HUB__STORAGE__POSTGIS_URL_FILE"] != "/reader.url"
+            or extra
+            != {
+                ("volume", "/run/gis", "agbot-gis-staging_socket"),
+                (
+                    "bind",
+                    "/reader.url",
+                    "/home/dockerapps/.local/share/work-environments/agbot-gis-staging/reader.url",
+                ),
+            }
+        ):
+            raise CheckFailed("unexpected GIS connection mounts")
+        mounts = [m for m in mounts if m["RW"]]
     if len(mounts) != 2 or {
         (m["Destination"], m["Name"])
         for m in mounts
@@ -164,7 +189,6 @@ def staging_report(container, artifact, image, revision, platform):
         ("/opt/agbot/data", project + "_artifacts"),
     }:
         raise CheckFailed("unexpected storage")
-    env = dict(item.split("=", 1) for item in container["Config"]["Env"])
     if (
         env.get("GEO_HUB__SECURITY__REQUIRE_SESSION") != "true"
         or env.get("GEO_HUB__BOOTSTRAP__SEED_DEMO") != "false"
