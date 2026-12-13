@@ -1,5 +1,8 @@
-# GIS release
-- Run and batch `gis-release`. Baseline `7da378c`. Implementation commit `12f6f07`. One software batch committed. No deployment. Roadmap hash `497e5ae52336faf728e200f65fa8ebaede4b1db0ee1e2829e6d3a4a5ace043f8`.
-- Five lanes implemented. Cargo, network raster and simulation acceptance passed. Commands and file groups are in SQLite events.
-- Hosted NDVI authority is opt-in. Existing field and legacy product writes remain on SQLite. See docs/ops/raster-authority.md.
-- Capture verified backups, test Mac integration and deploy the same revision linux/amd64 via infra to squarebrothers_vps staging only. Production unchanged. Previous `gis-delivery` run still needs calibrated observations and independent field controls per docs/ops/sensor-validation.md.
+# Track 1
+
+Batch track1. Source hash 0a61a597496c77146b914b66e4151da1a6cd412b137db82c21a14c0a1118cd3a. Last implementation c01a05e74f909db69b9c1fb827ef0d076fcdef97.
+
+Storage 32aeb45 and infra 38507ce. All five lanes implemented. 761 Geo Hub tests passed, 5 ignored. Hosted farmer workflow passed. Two worker leases, restored 127 tables, 11 objects, 32 files and 80 provider references locally. Million request isolated mixed load passed.
+
+Verify live GIS storage then build the hosted runtime, switch integration and staging, verify data and encrypted restore.
+Production unchanged. Backup scheduling disabled by request. Physical sensor validation is separate.
