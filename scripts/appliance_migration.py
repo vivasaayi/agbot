@@ -206,7 +206,7 @@ def schema_stamp(pg):
     """))
 
 
-def migrate(path, pg, *, apply=False):
+def migrate(path, pg, *, apply=False, nested=False):
     if (
         not path.is_file()
         or path.is_symlink()
@@ -221,7 +221,8 @@ def migrate(path, pg, *, apply=False):
     ):
         db.execute("pragma trusted_schema=off")
         tables = describe(db)
-        pg.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        if not nested:
+            pg.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         pg.execute("SET LOCAL search_path = pg_catalog,pg_temp")
         pg.execute("SET LOCAL lock_timeout = '5s'")
         if not pg.execute(

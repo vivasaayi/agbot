@@ -19,7 +19,7 @@ pub async fn list_field_scenes(
     }
 
     let rows = sqlx::query(
-        "SELECT scene_id, owner, sensor, acquired_at, created_at, field_id, season_id, linked_at FROM scenes WHERE field_id = ?1 ORDER BY acquired_at DESC",
+        "SELECT scene_id, owner, sensor, acquired_at, created_at, field_id, season_id, linked_at FROM scenes WHERE field_id = $1 ORDER BY acquired_at DESC",
     )
     .bind(&field_id)
     .fetch_all(&state.pool)
@@ -53,7 +53,7 @@ pub async fn list_field_scene_refresh_advisories(
     }
 
     let current_scene_row = sqlx::query(
-        "SELECT scene_id, owner, sensor, acquired_at, data_path, metadata_json, cloud_cover, field_id, season_id, linked_at FROM scenes WHERE field_id = ?1 ORDER BY acquired_at DESC LIMIT 1",
+        "SELECT scene_id, owner, sensor, acquired_at, data_path, metadata_json, cloud_cover, field_id, season_id, linked_at FROM scenes WHERE field_id = $1 ORDER BY acquired_at DESC LIMIT 1",
     )
     .bind(&field_id)
     .fetch_optional(&state.pool)
@@ -91,7 +91,7 @@ pub async fn list_field_scene_refresh_advisories(
         .ok_or_else(|| AppError::BadRequest("current scene acquired_at is invalid".to_string()))?;
 
     let candidate_rows = sqlx::query(
-        "SELECT scene_id, owner, sensor, acquired_at, data_path, metadata_json, cloud_cover, season_id FROM scenes WHERE scene_id != ?1 AND acquired_at > ?2 AND (?3 IS NULL OR season_id = ?3) AND (?4 IS NULL OR CASE WHEN field_id IS NULL THEN owner ELSE (SELECT f.owner FROM fields f WHERE f.field_id=scenes.field_id) END=?4) ORDER BY acquired_at DESC",
+        "SELECT scene_id, owner, sensor, acquired_at, data_path, metadata_json, cloud_cover, season_id FROM scenes WHERE scene_id != $1 AND acquired_at > $2 AND ($3 IS NULL OR season_id = $3) AND ($4 IS NULL OR CASE WHEN field_id IS NULL THEN owner ELSE (SELECT f.owner FROM fields f WHERE f.field_id=scenes.field_id) END=$4) ORDER BY acquired_at DESC",
     )
     .bind(&current_scene_id)
     .bind(&current_acquired_at)
@@ -166,7 +166,7 @@ pub async fn list_field_scene_change_advisories(
     }
 
     let rows = sqlx::query(
-        "SELECT scene_id, acquired_at, data_path, metadata_json, cloud_cover FROM scenes WHERE field_id = ?1 ORDER BY acquired_at DESC LIMIT 2",
+        "SELECT scene_id, acquired_at, data_path, metadata_json, cloud_cover FROM scenes WHERE field_id = $1 ORDER BY acquired_at DESC LIMIT 2",
     )
     .bind(&field_id)
     .fetch_all(&state.pool)
@@ -290,7 +290,7 @@ pub async fn link_scene_to_field(
     let season_id = season_id_for_linked_field(&field)?;
 
     let scene_row = sqlx::query(
-        "SELECT scene_id, owner, sensor, acquired_at, data_path, metadata_json, created_at, field_id, season_id, linked_at FROM scenes WHERE scene_id = ?1",
+        "SELECT scene_id, owner, sensor, acquired_at, data_path, metadata_json, created_at, field_id, season_id, linked_at FROM scenes WHERE scene_id = $1",
     )
     .bind(&scene_id)
     .fetch_optional(&state.pool)
@@ -319,7 +319,7 @@ pub async fn link_scene_to_field(
     let previous_season_id = scene_row.get::<Option<String>, _>("season_id");
     let linked_at = current_record_timestamp();
     let updated = sqlx::query(
-        "UPDATE scenes SET field_id = ?1, season_id = ?2, linked_at = ?3 WHERE scene_id = ?4",
+        "UPDATE scenes SET field_id = $1, season_id = $2, linked_at = $3 WHERE scene_id = $4",
     )
     .bind(&field_id)
     .bind(&season_id)
@@ -351,7 +351,7 @@ pub async fn list_scenes(
 ) -> AppResult<Json<Vec<SceneSummary>>> {
     let rows =
         sqlx::query(
-            "SELECT scene_id, owner, sensor, acquired_at, created_at, field_id, season_id, linked_at FROM scenes s WHERE ?1 IS NULL OR CASE WHEN field_id IS NULL THEN owner ELSE (SELECT f.owner FROM fields f WHERE f.field_id=s.field_id) END=?1 ORDER BY acquired_at DESC",
+            "SELECT scene_id, owner, sensor, acquired_at, created_at, field_id, season_id, linked_at FROM scenes s WHERE $1 IS NULL OR CASE WHEN field_id IS NULL THEN owner ELSE (SELECT f.owner FROM fields f WHERE f.field_id=s.field_id) END=$1 ORDER BY acquired_at DESC",
         ).bind(identity.org_id())
             .fetch_all(&state.pool)
             .await
@@ -379,7 +379,7 @@ pub async fn get_scene(
     State(state): State<AppState>,
 ) -> AppResult<Json<SceneDetail>> {
     let scene_row = sqlx::query(
-        "SELECT scene_id, owner, sensor, acquired_at, data_path, metadata_json, created_at, field_id, season_id, linked_at FROM scenes WHERE scene_id = ?1",
+        "SELECT scene_id, owner, sensor, acquired_at, data_path, metadata_json, created_at, field_id, season_id, linked_at FROM scenes WHERE scene_id = $1",
     )
             .bind(&scene_id)
             .fetch_optional(&state.pool)
@@ -510,12 +510,12 @@ pub async fn publish_open_data_layer(
     sqlx::query(
         r#"
         UPDATE products
-        SET open_data_license = ?3,
-            open_data_attribution = ?4,
+        SET open_data_license = $3,
+            open_data_attribution = $4,
             open_data_anonymized = 1,
             open_data_refusal_reason = NULL,
             open_data_published_at = datetime('now')
-        WHERE scene_id = ?1 AND lower(kind) = lower(?2)
+        WHERE scene_id = $1 AND lower(kind) = lower($2)
         "#,
     )
     .bind(&scene_id)
@@ -567,7 +567,7 @@ pub async fn get_scene_audit(
     Path(scene_id): Path<String>,
     State(state): State<AppState>,
 ) -> AppResult<Json<SceneAuditTrail>> {
-    let scene_exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM scenes WHERE scene_id = ?1")
+    let scene_exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM scenes WHERE scene_id = $1")
         .bind(&scene_id)
         .fetch_optional(&state.pool)
         .await
@@ -595,7 +595,7 @@ async fn load_scene_link_audits(
         SELECT audit_id, scene_id, mutation, previous_field_id, previous_season_id,
                new_field_id, new_season_id, occurred_at
         FROM scene_link_audits
-        WHERE scene_id = ?1
+        WHERE scene_id = $1
         ORDER BY occurred_at ASC, audit_id ASC
         "#,
     )
@@ -634,7 +634,7 @@ async fn insert_scene_link_audit(
             audit_id, scene_id, mutation, previous_field_id, previous_season_id,
             new_field_id, new_season_id, occurred_at
         )
-        VALUES (?1, ?2, 'link_scene_to_field', ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, 'link_scene_to_field', $3, $4, $5, $6, $7)
         "#,
     )
     .bind(format!("scene-link-audit-{}", Uuid::new_v4()))

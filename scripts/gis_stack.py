@@ -37,6 +37,9 @@ def provision(root, tenant):
     (root / "reader.url").write_text(
         f"postgresql://gis_reader:{reader}@localhost/postgres?host=/run/gis&sslmode=disable\n"
     )
+    (root / "writer.url").write_text(
+        f"postgresql://gis_writer:{token(32)}@localhost/postgres?host=/run/gis&sslmode=disable\n"
+    )
     roles = [f"CREATE ROLE gis_reader LOGIN PASSWORD '{reader}' IN ROLE agbot_reader;"]
     projector = token(32)
     roles.extend(
@@ -117,7 +120,7 @@ def provision(root, tenant):
         stderr=subprocess.PIPE,
     )
     # Only bind-mounted files need subordinate UID access inside rootless Docker.
-    for name in ("rustfs.key", "rustfs.crt", "reader.url"):
+    for name in ("rustfs.key", "rustfs.crt", "reader.url", "writer.url"):
         (root / name).chmod(0o444)
 
 

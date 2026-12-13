@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::sqlite::SqliteRow;
+use crate::db::DbRow;
 use sqlx::Row;
 use thiserror::Error;
 
@@ -127,7 +127,7 @@ fn parse_date(value: &str, label: &str) -> Result<NaiveDate, BackfillError> {
     })
 }
 
-fn run_from_row(row: &SqliteRow) -> Result<BackfillRun, BackfillError> {
+fn run_from_row(row: &DbRow) -> Result<BackfillRun, BackfillError> {
     let datasets_json: String = row.get("datasets_json");
     let indices_json: String = row.get("indices_json");
     let cursor_json: Option<String> = row.get("cursor_json");
@@ -205,7 +205,7 @@ pub async fn create_backfill_run(
             (backfill_id, field_id, datasets_json, indices_json, start_date,
              end_date, max_cloud_cover, status, cursor_json,
              scenes_discovered, jobs_enqueued, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'running', NULL, 0, 0, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'running', NULL, 0, 0, $8, $9)
         "#,
     )
     .bind(&backfill_id)
@@ -230,7 +230,7 @@ pub async fn get_backfill_run(
     pool: &DbPool,
     backfill_id: &str,
 ) -> Result<Option<BackfillRun>, BackfillError> {
-    let row = sqlx::query("SELECT * FROM backfill_runs WHERE backfill_id = ?")
+    let row = sqlx::query("SELECT * FROM backfill_runs WHERE backfill_id = $1")
         .bind(backfill_id)
         .fetch_optional(pool)
         .await?;
@@ -243,7 +243,7 @@ pub async fn list_backfill_runs(
     field_id: &str,
 ) -> Result<Vec<BackfillRun>, BackfillError> {
     let rows = sqlx::query(
-        "SELECT * FROM backfill_runs WHERE field_id = ? ORDER BY created_at DESC, backfill_id DESC",
+        "SELECT * FROM backfill_runs WHERE field_id = $1 ORDER BY created_at DESC, backfill_id DESC",
     )
     .bind(field_id)
     .fetch_all(pool)
@@ -263,7 +263,7 @@ pub async fn advance_cursor(
 ) -> Result<(), BackfillError> {
     let mut tx = pool.begin().await?;
     let cursor_json: Option<Option<String>> =
-        sqlx::query_scalar("SELECT cursor_json FROM backfill_runs WHERE backfill_id = ?")
+        sqlx::query_scalar("SELECT cursor_json FROM backfill_runs WHERE backfill_id = $1")
             .bind(backfill_id)
             .fetch_optional(&mut *tx)
             .await?;
@@ -275,7 +275,7 @@ pub async fn advance_cursor(
         None => BTreeMap::new(),
     };
     cursor.insert(dataset.to_string(), next_date.to_string());
-    sqlx::query("UPDATE backfill_runs SET cursor_json = ?, updated_at = ? WHERE backfill_id = ?")
+    sqlx::query("UPDATE backfill_runs SET cursor_json = $1, updated_at = $2 WHERE backfill_id = $3")
         .bind(serde_json::to_string(&cursor)?)
         .bind(pipeline::format_ts(now))
         .bind(backfill_id)
@@ -296,9 +296,9 @@ pub async fn add_progress_counts(
     let result = sqlx::query(
         r#"
         UPDATE backfill_runs
-        SET scenes_discovered = scenes_discovered + ?,
-            jobs_enqueued = jobs_enqueued + ?, updated_at = ?
-        WHERE backfill_id = ?
+        SET scenes_discovered = scenes_discovered + $1,
+            jobs_enqueued = jobs_enqueued + $2, updated_at = $3
+        WHERE backfill_id = $4
         "#,
     )
     .bind(scenes_discovered)
@@ -330,7 +330,7 @@ pub async fn set_status(
         )));
     }
     let result =
-        sqlx::query("UPDATE backfill_runs SET status = ?, updated_at = ? WHERE backfill_id = ?")
+        sqlx::query("UPDATE backfill_runs SET status = $1, updated_at = $2 WHERE backfill_id = $3")
             .bind(status)
             .bind(pipeline::format_ts(now))
             .bind(backfill_id)
@@ -353,7 +353,7 @@ pub struct BackfillProgress {
 /// `idx_pipeline_jobs_backfill` index).
 pub async fn progress(pool: &DbPool, backfill_id: &str) -> Result<BackfillProgress, BackfillError> {
     let rows: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT status, COUNT(*) FROM pipeline_jobs WHERE backfill_id = ? GROUP BY status",
+        "SELECT status, COUNT(*) FROM pipeline_jobs WHERE backfill_id = $1 GROUP BY status",
     )
     .bind(backfill_id)
     .fetch_all(pool)

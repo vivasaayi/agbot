@@ -87,8 +87,8 @@ pub async fn list_fleet_components(
         SELECT component_id, component_type, serial, airframe_id, installed_at, removed_at,
                service_history_json, flight_hours, cycles, duty_score, created_at, updated_at
         FROM fleet_components
-        WHERE (?1 IS NULL OR airframe_id = ?1)
-          AND (?2 IS NULL OR component_type = ?2)
+        WHERE ($1 IS NULL OR airframe_id = $1)
+          AND ($2 IS NULL OR component_type = $2)
         ORDER BY updated_at DESC, component_id ASC
         "#,
     )
@@ -115,7 +115,7 @@ pub async fn get_fleet_component_history(
         r#"
         SELECT component_id, event_type, airframe_id, event_at, actor, details
         FROM fleet_component_events
-        WHERE component_id = ?1
+        WHERE component_id = $1
         ORDER BY event_at ASC, id ASC
         "#,
     )
@@ -353,9 +353,9 @@ pub async fn list_fleet_health_indicators(
         r#"
         SELECT component_id, indicator, value, ts, source_ref, freshness, created_at
         FROM fleet_health_indicator_samples
-        WHERE (?1 IS NULL OR component_id = ?1)
-          AND (?2 IS NULL OR indicator = ?2)
-          AND (?3 IS NULL OR freshness = ?3)
+        WHERE ($1 IS NULL OR component_id = $1)
+          AND ($2 IS NULL OR indicator = $2)
+          AND ($3 IS NULL OR freshness = $3)
         ORDER BY ts ASC, component_id ASC, indicator ASC
         "#,
     )

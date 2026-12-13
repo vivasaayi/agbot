@@ -97,7 +97,7 @@ async fn query(
         return Err(AppError::BadRequest("Unsupported observation kind".into()));
     }
     let raw: Option<String> =
-        sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id=? AND owner=?")
+        sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id=$1 AND owner=$2")
             .bind(&field)
             .bind(&identity.org_id)
             .fetch_optional(&state.pool)
@@ -140,22 +140,28 @@ async fn query(
         WHERE field_id=? AND level='l2' AND kind=? AND status IN ('registered','published')
         AND julianday(temporal_start) IS NOT NULL
         AND (lower(path) LIKE '%.tif' OR lower(path) LIKE '%.tiff')";
-    let ids: Vec<String> =
-        sqlx::query_scalar(&format!("SELECT DISTINCT coalesce(source_id,''){SCOPE}"))
-            .bind(&field)
-            .bind(kind)
-            .fetch_all(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?;
+    let ids: Vec<String> = sqlx::query_scalar(&crate::db::parameters(&format!(
+        "SELECT DISTINCT coalesce(source_id,''){SCOPE}"
+    )))
+    .bind(&field)
+    .bind(kind)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(anyhow::Error::from)?;
     let sources: std::collections::BTreeSet<_> =
         ids.iter().map(|id| source_family(Some(id))).collect();
-    let sensor_ids = q.source.as_deref().map(|source| {
-        sqlx::types::Json(
-            ids.iter()
-                .filter(|id| source_family(Some(id)) == source)
-                .collect::<Vec<_>>(),
-        )
-    });
+    let sensor_ids = q
+        .source
+        .as_deref()
+        .map(|source| {
+            serde_json::to_string(
+                &ids.iter()
+                    .filter(|id| source_family(Some(id)) == source)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .transpose()
+        .map_err(anyhow::Error::from)?;
     let cursor = q
         .cursor
         .as_deref()
@@ -178,6 +184,7 @@ async fn query(
              OR (julianday(temporal_start)=julianday(?) AND product_id>?))
         ORDER BY julianday(temporal_start) DESC, product_id LIMIT ? OFFSET ?"
     );
+    let sql = crate::db::parameters(&sql);
     let rows = sqlx::query(&sql)
         .bind(&field)
         .bind(kind)
@@ -190,7 +197,7 @@ async fn query(
         .bind(after)
         .bind(cursor.as_ref().map(|c| &c.1))
         .bind(PAGE + 1)
-        .bind(q.offset)
+        .bind(i64::from(q.offset))
         .fetch_all(&state.pool)
         .await
         .map_err(anyhow::Error::from)?;
@@ -340,7 +347,7 @@ pub async fn change(
         "SELECT a.kind,a.path,b.path FROM catalog_products a
  JOIN catalog_products b ON a.field_id=b.field_id AND a.kind=b.kind
  JOIN fields f ON f.field_id=a.field_id
- WHERE f.field_id=? AND f.owner=? AND a.product_id=? AND b.product_id=?
+ WHERE f.field_id=$1 AND f.owner=$2 AND a.product_id=$3 AND b.product_id=$4
  AND a.level='l2' AND b.level='l2'
  AND a.status IN ('registered','published') AND b.status IN ('registered','published')
  AND julianday(a.temporal_start) IS NOT NULL AND julianday(b.temporal_start) IS NOT NULL

@@ -79,7 +79,7 @@ pub async fn resolve_portal_session(
                a.party_type, a.status
         FROM portal_sessions s
         JOIN marketplace_accounts a ON a.account_id = s.account_id
-        WHERE s.token_hash = ?1
+        WHERE s.token_hash = $1
         "#,
     )
     .bind(hash_token(token))
@@ -110,7 +110,7 @@ pub async fn resolve_portal_session(
 
     // Best-effort activity tracking; an update failure must not fail the
     // authenticated request.
-    let _ = sqlx::query("UPDATE portal_sessions SET last_seen_at = ?1 WHERE session_id = ?2")
+    let _ = sqlx::query("UPDATE portal_sessions SET last_seen_at = $1 WHERE session_id = $2")
         .bind(current_record_timestamp())
         .bind(&identity.session_id)
         .execute(&state.pool)
@@ -276,7 +276,7 @@ pub(crate) async fn try_portal_login(
                a.party_type, a.status
         FROM portal_access_codes c
         JOIN marketplace_accounts a ON a.account_id = c.account_id
-        WHERE c.code_hash = ?1
+        WHERE c.code_hash = $1
         "#,
     )
     .bind(hash_token(access_code.trim()))
@@ -306,7 +306,7 @@ pub(crate) async fn try_portal_login(
         .await
         .ok()?;
 
-    let _ = sqlx::query("UPDATE portal_access_codes SET last_used_at = ?1 WHERE code_id = ?2")
+    let _ = sqlx::query("UPDATE portal_access_codes SET last_used_at = $1 WHERE code_id = $2")
         .bind(now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
         .bind(row.get::<String, _>("code_id"))
         .execute(&state.pool)
@@ -329,7 +329,7 @@ pub(crate) async fn create_portal_session(
         INSERT INTO portal_sessions
             (session_id, token_hash, account_id, org_id,
              created_at, expires_at, last_seen_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?5)
+        VALUES ($1, $2, $3, $4, $5, $6, $5)
         "#,
     )
     .bind(format!("portal-session-{}", Uuid::new_v4()))
@@ -363,7 +363,7 @@ pub async fn portal_logout(
     State(state): State<AppState>,
 ) -> AppResult<impl axum::response::IntoResponse> {
     sqlx::query(
-        "UPDATE portal_sessions SET revoked_at = ?1 WHERE session_id = ?2 AND revoked_at IS NULL",
+        "UPDATE portal_sessions SET revoked_at = $1 WHERE session_id = $2 AND revoked_at IS NULL",
     )
     .bind(current_record_timestamp())
     .bind(&identity.session_id)
@@ -399,19 +399,19 @@ pub async fn portal_me(
     identity: PortalIdentity,
     State(state): State<AppState>,
 ) -> AppResult<Json<PortalMeResponse>> {
-    let (farm_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM farms WHERE owner = ?1")
+    let (farm_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM farms WHERE owner = $1")
         .bind(&identity.org_id)
         .fetch_one(&state.pool)
         .await
         .map_err(Error::from)?;
-    let (field_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM fields WHERE owner = ?1")
+    let (field_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM fields WHERE owner = $1")
         .bind(&identity.org_id)
         .fetch_one(&state.pool)
         .await
         .map_err(Error::from)?;
 
     let google_linked: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM portal_google_identities WHERE account_id = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM portal_google_identities WHERE account_id = $1)",
     )
     .bind(&identity.account_id)
     .fetch_one(&state.pool)
@@ -474,7 +474,7 @@ pub async fn issue_portal_access_code(
     }
 
     let account =
-        sqlx::query("SELECT org_id, status FROM marketplace_accounts WHERE account_id = ?1")
+        sqlx::query("SELECT org_id, status FROM marketplace_accounts WHERE account_id = $1")
             .bind(&account_id)
             .fetch_optional(&state.pool)
             .await
@@ -493,7 +493,7 @@ pub async fn issue_portal_access_code(
         r#"
         INSERT INTO portal_access_codes
             (code_id, code_hash, account_id, org_id, label, created_at, expires_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&code_id)
@@ -534,7 +534,7 @@ pub struct PortalAccessCodeSummary {
     pub last_used_at: Option<String>,
 }
 
-fn portal_access_code_summary(row: &sqlx::sqlite::SqliteRow) -> PortalAccessCodeSummary {
+fn portal_access_code_summary(row: &crate::db::DbRow) -> PortalAccessCodeSummary {
     PortalAccessCodeSummary {
         code_id: row.get("code_id"),
         account_id: row.get("account_id"),
@@ -559,7 +559,7 @@ pub async fn list_portal_access_codes(
         SELECT code_id, account_id, org_id, label,
                created_at, expires_at, revoked_at, last_used_at
         FROM portal_access_codes
-        WHERE (?1 IS NULL OR account_id = ?1)
+        WHERE ($1 IS NULL OR account_id = $1)
         ORDER BY created_at ASC, code_id ASC
         "#,
     )
@@ -579,7 +579,7 @@ pub async fn revoke_portal_access_code(
     State(state): State<AppState>,
 ) -> AppResult<Json<PortalAccessCodeSummary>> {
     sqlx::query(
-        "UPDATE portal_access_codes SET revoked_at = ?1 WHERE code_id = ?2 AND revoked_at IS NULL",
+        "UPDATE portal_access_codes SET revoked_at = $1 WHERE code_id = $2 AND revoked_at IS NULL",
     )
     .bind(current_record_timestamp())
     .bind(&code_id)
@@ -592,7 +592,7 @@ pub async fn revoke_portal_access_code(
         SELECT code_id, account_id, org_id, label,
                created_at, expires_at, revoked_at, last_used_at
         FROM portal_access_codes
-        WHERE code_id = ?1
+        WHERE code_id = $1
         "#,
     )
     .bind(&code_id)
@@ -619,7 +619,7 @@ pub struct PortalFarm {
     pub status: String,
 }
 
-fn portal_farm_from_row(row: &sqlx::sqlite::SqliteRow) -> PortalFarm {
+fn portal_farm_from_row(row: &crate::db::DbRow) -> PortalFarm {
     PortalFarm {
         farm_id: row.get("farm_id"),
         name: row.get("name"),
@@ -628,7 +628,7 @@ fn portal_farm_from_row(row: &sqlx::sqlite::SqliteRow) -> PortalFarm {
     }
 }
 
-fn field_input_from_row(row: &sqlx::sqlite::SqliteRow) -> FieldInput {
+fn field_input_from_row(row: &crate::db::DbRow) -> FieldInput {
     FieldInput {
         field_id: row.get("field_id"),
         farm_id: row.get("farm_id"),
@@ -644,7 +644,7 @@ fn field_input_from_row(row: &sqlx::sqlite::SqliteRow) -> FieldInput {
 pub async fn owned_field(state: &AppState, org_id: &str, field_id: &str) -> AppResult<FieldInput> {
     let row = sqlx::query(
         "SELECT field_id, farm_id, name, crop, season FROM fields \
-         WHERE field_id = ?1 AND owner = ?2",
+         WHERE field_id = $1 AND owner = $2",
     )
     .bind(field_id)
     .bind(org_id)
@@ -659,7 +659,7 @@ pub async fn owned_field(state: &AppState, org_id: &str, field_id: &str) -> AppR
 /// indistinguishable from a missing farm (404, no existence leak).
 pub async fn owned_farm(state: &AppState, org_id: &str, farm_id: &str) -> AppResult<PortalFarm> {
     let row = sqlx::query(
-        "SELECT farm_id, name, notes, status FROM farms WHERE farm_id = ?1 AND owner = ?2",
+        "SELECT farm_id, name, notes, status FROM farms WHERE farm_id = $1 AND owner = $2",
     )
     .bind(farm_id)
     .bind(org_id)
@@ -686,9 +686,9 @@ pub async fn portal_list_farms(
         r#"
         SELECT f.farm_id, f.name, f.notes, f.status,
                (SELECT COUNT(*) FROM fields fl
-                WHERE fl.farm_id = f.farm_id AND fl.owner = ?1) AS field_count
+                WHERE fl.farm_id = f.farm_id AND fl.owner = $1) AS field_count
         FROM farms f
-        WHERE f.owner = ?1
+        WHERE f.owner = $1
         ORDER BY f.name ASC, f.farm_id ASC
         "#,
     )
@@ -710,7 +710,7 @@ pub async fn portal_list_farms(
 async fn field_findings(state: &AppState, field_id: &str) -> AppResult<Vec<FindingInput>> {
     let rows = sqlx::query(
         "SELECT finding_id, kind, severity, created_at FROM application_findings \
-         WHERE field_id = ?1 ORDER BY created_at DESC, finding_id ASC",
+         WHERE field_id = $1 ORDER BY created_at DESC, finding_id ASC",
     )
     .bind(field_id)
     .fetch_all(&state.pool)
@@ -733,7 +733,7 @@ async fn field_recommendations(
 ) -> AppResult<Vec<RecommendationInput>> {
     let rows = sqlx::query(
         "SELECT recommendation_id, title, category, priority, status, created_at \
-         FROM recommendations WHERE field_id = ?1 \
+         FROM recommendations WHERE field_id = $1 \
          ORDER BY created_at ASC, recommendation_id ASC",
     )
     .bind(field_id)
@@ -756,9 +756,9 @@ async fn field_recommendations(
 async fn field_latest_scene(state: &AppState, field_id: &str) -> AppResult<Option<SceneInput>> {
     let row = sqlx::query(
         "SELECT DISTINCT s.scene_id, s.sensor, s.acquired_at FROM scenes s
-         WHERE s.field_id = ?1 OR EXISTS (
+         WHERE s.field_id = $1 OR EXISTS (
            SELECT 1 FROM catalog_products p WHERE p.scene_id=s.scene_id
-           AND p.field_id=?1 AND p.status='registered' AND p.level='l2')
+           AND p.field_id=$1 AND p.status='registered' AND p.level='l2')
          ORDER BY s.acquired_at DESC, s.scene_id ASC LIMIT 1",
     )
     .bind(field_id)
@@ -825,20 +825,20 @@ async fn field_monitoring(
     has_imagery: bool,
 ) -> AppResult<crate::portal_monitoring::MonitoringStatus> {
     let row = sqlx::query(
-        "SELECT COALESCE(SUM(status='running'),0) AS running,
-      COALESCE(SUM(status='queued'),0) AS queued,
-      COALESCE(SUM(status='queued' AND attempts>0),0) AS retrying,
-      COALESCE(SUM(status IN ('failed','dead')),0) AS failed,
-      COALESCE(SUM(status='succeeded' AND kind='discover'),0) AS completed,
+        "SELECT COUNT(CASE WHEN status='running' THEN 1 END) AS running,
+      COUNT(CASE WHEN status='queued' THEN 1 END) AS queued,
+      COUNT(CASE WHEN status='queued' AND attempts>0 THEN 1 END) AS retrying,
+      COUNT(CASE WHEN status IN ('failed','dead') THEN 1 END) AS failed,
+      COUNT(CASE WHEN status='succeeded' AND kind='discover' THEN 1 END) AS completed,
       MIN(CASE WHEN status='queued' THEN run_after END) AS next_attempt_at
-      FROM pipeline_jobs WHERE field_id=?",
+      FROM pipeline_jobs WHERE field_id=$1",
     )
     .bind(field_id)
     .fetch_one(&state.pool)
     .await
     .map_err(Error::from)?;
     let active_subscriptions: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM satellite_subscriptions WHERE field_id=? AND status='active'",
+        "SELECT COUNT(*) FROM satellite_subscriptions WHERE field_id=$1 AND status='active'",
     )
     .bind(field_id)
     .fetch_one(&state.pool)
@@ -861,7 +861,7 @@ async fn field_monitoring(
 
 async fn field_alert_fired_ats(state: &AppState, field_id: &str) -> AppResult<Vec<String>> {
     let rows =
-        sqlx::query_as::<_, (String,)>("SELECT fired_at FROM fired_alerts WHERE field_id = ?1")
+        sqlx::query_as::<_, (String,)>("SELECT fired_at FROM fired_alerts WHERE field_id = $1")
             .bind(field_id)
             .fetch_all(&state.pool)
             .await
@@ -878,7 +878,7 @@ pub async fn portal_list_fields(
 ) -> AppResult<Json<Vec<FieldCard>>> {
     let field_rows = sqlx::query(
         "SELECT field_id, farm_id, name, crop, season FROM fields \
-         WHERE owner = ?1 ORDER BY name ASC, field_id ASC",
+         WHERE owner = $1 ORDER BY name ASC, field_id ASC",
     )
     .bind(&identity.org_id)
     .fetch_all(&state.pool)
@@ -967,7 +967,7 @@ pub struct PortalReport {
     pub read: bool,
 }
 
-fn portal_report_from_row(row: &sqlx::sqlite::SqliteRow) -> PortalReport {
+fn portal_report_from_row(row: &crate::db::DbRow) -> PortalReport {
     PortalReport {
         report_id: row.get("report_id"),
         scene_id: row.get("scene_id"),
@@ -1005,8 +1005,8 @@ pub async fn portal_list_reports(
         FROM reports r
         JOIN fields f ON f.field_id = r.field_id
         LEFT JOIN portal_report_reads rr
-          ON rr.report_id = r.report_id AND rr.account_id = ?2
-        WHERE f.owner = ?1 AND (?3 = 0 OR rr.report_id IS NULL)
+          ON rr.report_id = r.report_id AND rr.account_id = $2
+        WHERE f.owner = $1 AND ($3 = 0 OR rr.report_id IS NULL)
         ORDER BY r.created_at DESC, r.report_id ASC
         "#,
     )
@@ -1036,8 +1036,8 @@ async fn owned_portal_report(
         FROM reports r
         JOIN fields f ON f.field_id = r.field_id
         LEFT JOIN portal_report_reads rr
-          ON rr.report_id = r.report_id AND rr.account_id = ?3
-        WHERE r.report_id = ?1 AND f.owner = ?2
+          ON rr.report_id = r.report_id AND rr.account_id = $3
+        WHERE r.report_id = $1 AND f.owner = $2
         "#,
     )
     .bind(report_id)
@@ -1067,8 +1067,8 @@ pub async fn portal_mark_report_read(
     owned_portal_report(&state, &identity, &report_id).await?;
 
     sqlx::query(
-        "INSERT OR IGNORE INTO portal_report_reads (account_id, report_id, read_at) \
-         VALUES (?1, ?2, ?3)",
+        "INSERT INTO portal_report_reads (account_id, report_id, read_at) \
+         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
     )
     .bind(&identity.account_id)
     .bind(&report_id)
@@ -1134,7 +1134,7 @@ async fn scene_layer_refs(
     scene_id: &str,
 ) -> AppResult<Vec<String>> {
     let products: Vec<(String,)> = sqlx::query_as(
-        "SELECT product_id FROM catalog_products WHERE scene_id=?1 AND field_id=?2
+        "SELECT product_id FROM catalog_products WHERE scene_id=$1 AND field_id=$2
          AND status='registered' AND level IN ('l2','l3') ORDER BY product_id",
     )
     .bind(scene_id)
@@ -1151,7 +1151,7 @@ async fn scene_layer_refs(
     // Legacy products are valid only when their parent scene belongs to this field.
     let kinds: Vec<(String,)> = sqlx::query_as(
         "SELECT DISTINCT p.kind FROM products p JOIN scenes s ON s.scene_id=p.scene_id
-         WHERE p.scene_id=?1 AND s.field_id=?2 ORDER BY p.kind",
+         WHERE p.scene_id=$1 AND s.field_id=$2 ORDER BY p.kind",
     )
     .bind(scene_id)
     .bind(field_id)
@@ -1194,7 +1194,7 @@ fn grower_reason_code(metrics: &serde_json::Value) -> Option<ProductAnomalyReaso
 /// Missing zone geometry is explicitly represented by the validated whole-field
 /// boundary. Findings without either geometry are omitted, never placed at zero.
 fn grower_finding_from_row(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
     whole_field: &Option<AnomalyZone>,
 ) -> Option<FindingExportRecord> {
     let finding_id: String = row.get("finding_id");
@@ -1233,7 +1233,7 @@ async fn grower_findings(
     field_id: &str,
     layer_refs: &[String],
 ) -> AppResult<Vec<FindingExportRecord>> {
-    let boundary: String = sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id=?")
+    let boundary: String = sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id=$1")
         .bind(field_id)
         .fetch_one(&state.pool)
         .await
@@ -1264,7 +1264,7 @@ async fn grower_findings(
         });
     let rows = sqlx::query(
         "SELECT finding_id, kind, severity, zone_geometry_json, metrics_json, evidence_refs_json \
-         FROM application_findings WHERE field_id = ?1 \
+         FROM application_findings WHERE field_id = $1 \
          ORDER BY created_at DESC, finding_id ASC",
     )
     .bind(field_id)
@@ -1296,7 +1296,7 @@ async fn grower_open_recommendations(
     let rows = sqlx::query(
         "SELECT recommendation_id, scene_id, field_id, title, note, category, priority, status, \
                 evidence_refs_json, created_at, updated_at \
-         FROM recommendations WHERE field_id = ?1 AND scene_id = ?2 AND status = 'open' \
+         FROM recommendations WHERE field_id = $1 AND scene_id = $2 AND status = 'open' \
          ORDER BY created_at ASC, recommendation_id ASC",
     )
     .bind(field_id)
@@ -1356,7 +1356,7 @@ pub async fn portal_generate_grower_report(
         grower_open_recommendations(&state, &field.field_id, &scene.scene_id).await?;
 
     let (boundary_json,): (String,) =
-        sqlx::query_as("SELECT boundary_json FROM fields WHERE field_id = ?1")
+        sqlx::query_as("SELECT boundary_json FROM fields WHERE field_id = $1")
             .bind(&field.field_id)
             .fetch_one(&state.pool)
             .await
@@ -1412,7 +1412,7 @@ pub async fn portal_generate_grower_report(
             report_id, scene_id, field_id, title, format, path, visibility,
             annotation_count, recommendation_count, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9)
         "#,
     )
     .bind(&report_id)
@@ -1509,7 +1509,7 @@ pub async fn portal_update_recommendation_status(
 ) -> AppResult<Json<PortalRecommendationStatusResponse>> {
     let status = validate_portal_recommendation_status(&request.status)?;
 
-    let row = sqlx::query("SELECT field_id FROM recommendations WHERE recommendation_id = ?1")
+    let row = sqlx::query("SELECT field_id FROM recommendations WHERE recommendation_id = $1")
         .bind(&recommendation_id)
         .fetch_optional(&state.pool)
         .await
@@ -1542,7 +1542,7 @@ pub async fn portal_update_recommendation_status(
     };
 
     sqlx::query(
-        "UPDATE recommendations SET status = ?1, updated_at = ?2 WHERE recommendation_id = ?3",
+        "UPDATE recommendations SET status = $1, updated_at = $2 WHERE recommendation_id = $3",
     )
     .bind(&status)
     .bind(current_record_timestamp())
@@ -1562,7 +1562,7 @@ pub async fn portal_update_recommendation_status(
     let row = sqlx::query(
         "SELECT recommendation_id, scene_id, field_id, title, note, category, priority, status, \
                 evidence_refs_json, created_at, updated_at \
-         FROM recommendations WHERE recommendation_id = ?1",
+         FROM recommendations WHERE recommendation_id = $1",
     )
     .bind(&recommendation_id)
     .fetch_one(&state.pool)
@@ -1619,11 +1619,11 @@ pub async fn portal_list_alerts(
         FROM fired_alerts a
         JOIN fields f ON f.field_id = a.field_id
         LEFT JOIN alert_lifecycle l ON l.alert_id = a.alert_id
-        WHERE f.owner = ?1
-          AND (?2 IS NULL OR a.fired_at >= ?2)
-          AND (?3 IS NULL OR LOWER(a.severity) = ?3)
+        WHERE f.owner = $1
+          AND ($2 IS NULL OR a.fired_at >= $2)
+          AND ($3 IS NULL OR LOWER(a.severity) = $3)
         ORDER BY a.fired_at DESC, a.alert_id ASC
-        LIMIT ?4
+        LIMIT $4
         "#,
     )
     .bind(&identity.org_id)
@@ -1671,8 +1671,8 @@ pub async fn portal_notifications_summary(
         "SELECT COUNT(*) FROM reports r \
          JOIN fields f ON f.field_id = r.field_id \
          LEFT JOIN portal_report_reads rr \
-           ON rr.report_id = r.report_id AND rr.account_id = ?2 \
-         WHERE f.owner = ?1 AND rr.report_id IS NULL",
+           ON rr.report_id = r.report_id AND rr.account_id = $2 \
+         WHERE f.owner = $1 AND rr.report_id IS NULL",
     )
     .bind(&identity.org_id)
     .bind(&identity.account_id)
@@ -1683,7 +1683,7 @@ pub async fn portal_notifications_summary(
     let (open_recommendations,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM recommendations rec \
          JOIN fields f ON f.field_id = rec.field_id \
-         WHERE f.owner = ?1 AND rec.status = 'open'",
+         WHERE f.owner = $1 AND rec.status = 'open'",
     )
     .bind(&identity.org_id)
     .fetch_one(&state.pool)
@@ -1694,7 +1694,7 @@ pub async fn portal_notifications_summary(
     // per-field `recent_alerts_7d` counts on cards and overviews.
     let fired_ats: Vec<(String,)> = sqlx::query_as(
         "SELECT a.fired_at FROM fired_alerts a \
-         JOIN fields f ON f.field_id = a.field_id WHERE f.owner = ?1",
+         JOIN fields f ON f.field_id = a.field_id WHERE f.owner = $1",
     )
     .bind(&identity.org_id)
     .fetch_all(&state.pool)
@@ -1721,7 +1721,7 @@ pub async fn portal_notifications_summary(
 const ACTIVITY_DEFAULT_PAGE_SIZE: u32 = 50;
 const ACTIVITY_MAX_PAGE_SIZE: u32 = 200;
 
-fn activity_record_from_row(row: &sqlx::sqlite::SqliteRow) -> AppResult<ActivityRecord> {
+fn activity_record_from_row(row: &crate::db::DbRow) -> AppResult<ActivityRecord> {
     let activity_type = ActivityType::parse(&row.get::<String, _>("activity_type"))
         .map_err(|err| AppError::Anyhow(Error::new(err).context("stored activity_type")))?;
     let source = ActivitySource::parse(&row.get::<String, _>("source"))
@@ -1752,7 +1752,7 @@ async fn insert_activity_record(state: &AppState, record: &ActivityRecord) -> Ap
             (activity_id, field_id, org_id, activity_type, occurred_at, note,
              quantity, unit, cost, geometry_json, created_by, source,
              linked_ref, created_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
         "#,
     )
     .bind(&record.activity_id)
@@ -1787,7 +1787,7 @@ async fn owned_activity(
         "SELECT activity_id, field_id, org_id, activity_type, occurred_at, note, \
                 quantity, unit, cost, geometry_json, created_by, source, linked_ref, \
                 created_at, updated_at \
-         FROM field_activities WHERE activity_id = ?1 AND org_id = ?2",
+         FROM field_activities WHERE activity_id = $1 AND org_id = $2",
     )
     .bind(activity_id)
     .bind(org_id)
@@ -1871,10 +1871,10 @@ pub async fn portal_list_activities(
 
     let (total,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM field_activities \
-         WHERE field_id = ?1 AND org_id = ?2 \
-           AND (?3 IS NULL OR occurred_at >= ?3) \
-           AND (?4 IS NULL OR occurred_at <= ?4) \
-           AND (?5 IS NULL OR activity_type = ?5)",
+         WHERE field_id = $1 AND org_id = $2 \
+           AND ($3 IS NULL OR occurred_at >= $3) \
+           AND ($4 IS NULL OR occurred_at <= $4) \
+           AND ($5 IS NULL OR activity_type = $5)",
     )
     .bind(&field.field_id)
     .bind(&identity.org_id)
@@ -1890,12 +1890,12 @@ pub async fn portal_list_activities(
                 quantity, unit, cost, geometry_json, created_by, source, linked_ref, \
                 created_at, updated_at \
          FROM field_activities \
-         WHERE field_id = ?1 AND org_id = ?2 \
-           AND (?3 IS NULL OR occurred_at >= ?3) \
-           AND (?4 IS NULL OR occurred_at <= ?4) \
-           AND (?5 IS NULL OR activity_type = ?5) \
+         WHERE field_id = $1 AND org_id = $2 \
+           AND ($3 IS NULL OR occurred_at >= $3) \
+           AND ($4 IS NULL OR occurred_at <= $4) \
+           AND ($5 IS NULL OR activity_type = $5) \
          ORDER BY occurred_at DESC, activity_id ASC \
-         LIMIT ?6 OFFSET ?7",
+         LIMIT $6 OFFSET $7",
     )
     .bind(&field.field_id)
     .bind(&identity.org_id)
@@ -1934,9 +1934,9 @@ pub async fn portal_update_activity(
 
     sqlx::query(
         "UPDATE field_activities \
-         SET activity_type = ?1, occurred_at = ?2, note = ?3, quantity = ?4, unit = ?5, \
-             cost = ?6, geometry_json = ?7, updated_at = ?8 \
-         WHERE activity_id = ?9 AND org_id = ?10",
+         SET activity_type = $1, occurred_at = $2, note = $3, quantity = $4, unit = $5, \
+             cost = $6, geometry_json = $7, updated_at = $8 \
+         WHERE activity_id = $9 AND org_id = $10",
     )
     .bind(updated.activity_type.as_str())
     .bind(&updated.occurred_at)
@@ -1969,7 +1969,7 @@ pub async fn portal_delete_activity(
     Path(activity_id): Path<String>,
     State(state): State<AppState>,
 ) -> AppResult<Json<PortalActivityDeleteResponse>> {
-    let result = sqlx::query("DELETE FROM field_activities WHERE activity_id = ?1 AND org_id = ?2")
+    let result = sqlx::query("DELETE FROM field_activities WHERE activity_id = $1 AND org_id = $2")
         .bind(&activity_id)
         .bind(&identity.org_id)
         .execute(&state.pool)
@@ -2015,7 +2015,7 @@ pub async fn portal_field_activity_summary(
         "SELECT activity_id, field_id, org_id, activity_type, occurred_at, note, \
                 quantity, unit, cost, geometry_json, created_by, source, linked_ref, \
                 created_at, updated_at \
-         FROM field_activities WHERE field_id = ?1 AND org_id = ?2 \
+         FROM field_activities WHERE field_id = $1 AND org_id = $2 \
          ORDER BY occurred_at ASC, activity_id ASC",
     )
     .bind(&field.field_id)

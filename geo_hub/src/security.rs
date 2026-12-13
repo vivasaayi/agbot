@@ -176,21 +176,21 @@ async fn authorize_resources(
         owned_device(state, org, id).await?;
     }
     for (key, sql) in [
-        ("job_id","SELECT 1 FROM pipeline_jobs j JOIN fields f ON j.field_id=f.field_id WHERE j.job_id=?1 AND f.owner=?2"),
-        ("subscription_id","SELECT 1 FROM satellite_subscriptions s JOIN fields f ON s.field_id=f.field_id WHERE s.subscription_id=?1 AND f.owner=?2"),
-        ("backfill_id","SELECT 1 FROM backfill_runs b JOIN fields f ON b.field_id=f.field_id WHERE b.backfill_id=?1 AND f.owner=?2"),
+        ("job_id","SELECT 1 FROM pipeline_jobs j JOIN fields f ON j.field_id=f.field_id WHERE j.job_id=$1 AND f.owner=$2"),
+        ("subscription_id","SELECT 1 FROM satellite_subscriptions s JOIN fields f ON s.field_id=f.field_id WHERE s.subscription_id=$1 AND f.owner=$2"),
+        ("backfill_id","SELECT 1 FROM backfill_runs b JOIN fields f ON b.field_id=f.field_id WHERE b.backfill_id=$1 AND f.owner=$2"),
         (
             "farm_id",
-            "SELECT 1 FROM farms WHERE farm_id=?1 AND owner=?2",
+            "SELECT 1 FROM farms WHERE farm_id=$1 AND owner=$2",
         ),
         (
             "field_id",
-            "SELECT 1 FROM fields WHERE field_id=?1 AND owner=?2",
+            "SELECT 1 FROM fields WHERE field_id=$1 AND owner=$2",
         ),
         (
             "scene_id",
             "SELECT 1 FROM scenes s LEFT JOIN fields f ON f.field_id=s.field_id
-         WHERE s.scene_id=?1 AND CASE WHEN s.field_id IS NULL THEN s.owner ELSE f.owner END=?2",
+         WHERE s.scene_id=$1 AND CASE WHEN s.field_id IS NULL THEN s.owner ELSE f.owner END=$2",
         ),
     ] {
         if let Some(id) = params.get(key) {
@@ -209,7 +209,7 @@ async fn authorize_resources(
 pub(crate) async fn owned_device(state: &AppState, org: &str, id: &str) -> Result<(), AppError> {
     sqlx::query(
         "SELECT 1 FROM soil_iot_devices d JOIN fields f ON f.field_id=d.field_id
-        WHERE d.device_id=?1 AND d.org_id=?2 AND f.owner=?2",
+        WHERE d.device_id=$1 AND d.org_id=$2 AND f.owner=$2",
     )
     .bind(id)
     .bind(org)

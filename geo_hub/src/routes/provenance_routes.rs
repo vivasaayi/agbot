@@ -45,7 +45,7 @@ pub async fn list_time_series_points(
                 .map_err(|_| AppError::BadRequest("Invalid time series cursor".into()))
         })
         .transpose()?;
-    let mut sql=sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT entity_ref,metric,t,value_kind,scalar_value,source_ref,created_at,metadata_json FROM time_series_points WHERE entity_ref=");
+    let mut sql=sqlx::QueryBuilder::<crate::db::Backend>::new("SELECT entity_ref,metric,t,value_kind,scalar_value,source_ref,created_at,metadata_json FROM time_series_points WHERE entity_ref=");
     sql.push_bind(entity_ref);
     if let Some(metric) = metric {
         sql.push(" AND metric=").push_bind(metric);
@@ -114,10 +114,10 @@ pub async fn list_provenance_lineage_records(
         r#"
         SELECT COUNT(*)
         FROM provenance_lineage_records
-        WHERE (?1 IS NULL OR artifact_id = ?1)
-          AND (?2 IS NULL OR actor_id = ?2)
-          AND (?3 IS NULL OR created_at >= ?3)
-          AND (?4 IS NULL OR created_at <= ?4)
+        WHERE ($1 IS NULL OR artifact_id = $1)
+          AND ($2 IS NULL OR actor_id = $2)
+          AND ($3 IS NULL OR created_at >= $3)
+          AND ($4 IS NULL OR created_at <= $4)
         "#,
     )
     .bind(&artifact_id)
@@ -133,12 +133,12 @@ pub async fn list_provenance_lineage_records(
         SELECT artifact_id, kind, inputs_json, method, parameters_json, operator, actor_id,
                actor_kind, created_at
         FROM provenance_lineage_records
-        WHERE (?1 IS NULL OR artifact_id = ?1)
-          AND (?2 IS NULL OR actor_id = ?2)
-          AND (?3 IS NULL OR created_at >= ?3)
-          AND (?4 IS NULL OR created_at <= ?4)
+        WHERE ($1 IS NULL OR artifact_id = $1)
+          AND ($2 IS NULL OR actor_id = $2)
+          AND ($3 IS NULL OR created_at >= $3)
+          AND ($4 IS NULL OR created_at <= $4)
         ORDER BY created_at DESC, artifact_id ASC
-        LIMIT ?5 OFFSET ?6
+        LIMIT $5 OFFSET $6
         "#,
     )
     .bind(artifact_id)
@@ -188,7 +188,7 @@ pub async fn get_provenance_lineage_record(
         SELECT artifact_id, kind, inputs_json, method, parameters_json, operator, actor_id,
                actor_kind, created_at
         FROM provenance_lineage_records
-        WHERE artifact_id = ?1
+        WHERE artifact_id = $1
         "#,
     )
     .bind(artifact_id)
@@ -246,10 +246,10 @@ pub async fn list_provenance_audit_entries(
         r#"
         SELECT COUNT(*)
         FROM provenance_audit_entries
-        WHERE (?1 IS NULL OR artifact_ref = ?1)
-          AND (?2 IS NULL OR actor_id = ?2)
-          AND (?3 IS NULL OR ts >= ?3)
-          AND (?4 IS NULL OR ts <= ?4)
+        WHERE ($1 IS NULL OR artifact_ref = $1)
+          AND ($2 IS NULL OR actor_id = $2)
+          AND ($3 IS NULL OR ts >= $3)
+          AND ($4 IS NULL OR ts <= $4)
         "#,
     )
     .bind(&artifact_id)
@@ -265,12 +265,12 @@ pub async fn list_provenance_audit_entries(
         SELECT entry_hash, seq, prev_hash, payload_hash, actor_id, actor_kind, ts, action_ref,
                action_kind, artifact_ref, payload_json, occurred_at, outcome, refusal_reason
         FROM provenance_audit_entries
-        WHERE (?1 IS NULL OR artifact_ref = ?1)
-          AND (?2 IS NULL OR actor_id = ?2)
-          AND (?3 IS NULL OR ts >= ?3)
-          AND (?4 IS NULL OR ts <= ?4)
+        WHERE ($1 IS NULL OR artifact_ref = $1)
+          AND ($2 IS NULL OR actor_id = $2)
+          AND ($3 IS NULL OR ts >= $3)
+          AND ($4 IS NULL OR ts <= $4)
         ORDER BY ts DESC, seq DESC
-        LIMIT ?5 OFFSET ?6
+        LIMIT $5 OFFSET $6
         "#,
     )
     .bind(artifact_id)
@@ -307,7 +307,7 @@ pub async fn get_provenance_audit_entry(
         SELECT entry_hash, seq, prev_hash, payload_hash, actor_id, actor_kind, ts, action_ref,
                action_kind, artifact_ref, payload_json, occurred_at, outcome, refusal_reason
         FROM provenance_audit_entries
-        WHERE entry_hash = ?1
+        WHERE entry_hash = $1
         "#,
     )
     .bind(entry_hash)

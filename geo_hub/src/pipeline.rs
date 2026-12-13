@@ -13,9 +13,9 @@
 //! a 5s busy timeout (see `db::connect_pool`).
 
 use crate::db::DbPool;
+use crate::db::DbRow;
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::sqlite::SqliteRow;
 use sqlx::Row;
 use thiserror::Error;
 
@@ -309,7 +309,7 @@ fn is_l3_key(job_key: &str) -> bool {
 // Queue operations
 // ---------------------------------------------------------------------------
 
-fn job_from_row(row: &SqliteRow) -> Result<PipelineJob, PipelineError> {
+fn job_from_row(row: &DbRow) -> Result<PipelineJob, PipelineError> {
     Ok(PipelineJob {
         job_id: row.get("job_id"),
         job_key: row.get("job_key"),
@@ -367,7 +367,7 @@ pub async fn enqueue_job(
     let mut tx = pool.begin().await?;
 
     let existing =
-        sqlx::query("SELECT job_id, status, run_after FROM pipeline_jobs WHERE job_key = ?")
+        sqlx::query("SELECT job_id, status, run_after FROM pipeline_jobs WHERE job_key = $1")
             .bind(job_key)
             .fetch_optional(&mut *tx)
             .await?;
@@ -381,7 +381,7 @@ pub async fn enqueue_job(
                     (job_id, job_key, kind, field_id, dataset, payload_json,
                      status, priority, attempts, max_attempts, run_after,
                      backfill_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, 0, 3, ?, ?, ?, ?)
+                VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, 0, 3, $8, $9, $10, $11)
                 "#,
             )
             .bind(&job_id)
@@ -407,11 +407,11 @@ pub async fn enqueue_job(
                 sqlx::query(
                     r#"
                     UPDATE pipeline_jobs
-                    SET status = 'queued', payload_json = ?, priority = ?,
-                        attempts = 0, run_after = ?, backfill_id = ?,
+                    SET status = 'queued', payload_json = $1, priority = $2,
+                        attempts = 0, run_after = $3, backfill_id = $4,
                         claimed_at = NULL, started_at = NULL,
-                        finished_at = NULL, last_error = NULL, updated_at = ?
-                    WHERE job_id = ?
+                        finished_at = NULL, last_error = NULL, updated_at = $5
+                    WHERE job_id = $6
                     "#,
                 )
                 .bind(&payload_json)
@@ -430,7 +430,7 @@ pub async fn enqueue_job(
                 // Debounce: each new upstream event pushes the pending
                 // recompute out, so a burst of derivations rolls up once.
                 sqlx::query(
-                    "UPDATE pipeline_jobs SET run_after = ?, updated_at = ? WHERE job_id = ?",
+                    "UPDATE pipeline_jobs SET run_after = $1, updated_at = $2 WHERE job_id = $3",
                 )
                 .bind(&run_after_ts)
                 .bind(&now_ts)
@@ -456,14 +456,24 @@ pub async fn claim_next_job(
     now: DateTime<Utc>,
 ) -> Result<Option<PipelineJob>, PipelineError> {
     let now_ts = format_ts(now);
+    // Serialize PostgreSQL provider and field eligibility across app processes.
+    // A second statement then observes the previous claimant's committed status.
+    #[cfg(feature = "hosted")]
+    let mut tx = pool.begin().await?;
+    #[cfg(feature = "hosted")]
+    sqlx::query("SELECT pg_advisory_xact_lock(6218976345021)")
+        .execute(&mut *tx)
+        .await?;
+    #[cfg(feature = "hosted")]
+    let pool = &mut *tx;
     let row = sqlx::query(
         r#"
         UPDATE pipeline_jobs
-        SET status = 'running', claimed_at = ?, started_at = ?,
-            attempts = attempts + 1, updated_at = ?
-        WHERE job_id = (
+        SET status = 'running', claimed_at = $1, started_at = $2,
+            attempts = attempts + 1, updated_at = $3
+        WHERE status = 'queued' AND job_id = (
             SELECT job_id FROM pipeline_jobs
-            WHERE status = 'queued' AND run_after <= ?
+            WHERE status = 'queued' AND run_after <= $4
             ORDER BY priority DESC, created_at ASC, job_id ASC
             LIMIT 1
         )
@@ -477,6 +487,8 @@ pub async fn claim_next_job(
     .fetch_optional(pool)
     .await?;
 
+    #[cfg(feature = "hosted")]
+    tx.commit().await?;
     row.as_ref().map(job_from_row).transpose()
 }
 
@@ -488,16 +500,26 @@ pub async fn claim_parallel_job(
     allow_provider: bool,
 ) -> Result<Option<PipelineJob>, PipelineError> {
     let now_ts = format_ts(now);
+    // Serialize PostgreSQL provider and field eligibility across app processes.
+    // A second statement then observes the previous claimant's committed status.
+    #[cfg(feature = "hosted")]
+    let mut tx = pool.begin().await?;
+    #[cfg(feature = "hosted")]
+    sqlx::query("SELECT pg_advisory_xact_lock(6218976345021)")
+        .execute(&mut *tx)
+        .await?;
+    #[cfg(feature = "hosted")]
+    let pool = &mut *tx;
     let row = sqlx::query(
         r#"
         UPDATE pipeline_jobs
-        SET status = 'running', claimed_at = ?, started_at = ?,
-            attempts = attempts + 1, updated_at = ?
-        WHERE job_id = (
+        SET status = 'running', claimed_at = $1, started_at = $2,
+            attempts = attempts + 1, updated_at = $3
+        WHERE status = 'queued' AND job_id = (
             SELECT q.job_id FROM pipeline_jobs q
-            WHERE q.status='queued' AND q.run_after <= ?
+            WHERE q.status='queued' AND q.run_after <= $4
             AND (q.kind IN ('l3_recompute','app_run') OR
-                (? AND NOT EXISTS (SELECT 1 FROM pipeline_jobs r WHERE r.status='running'
+                ($5 AND NOT EXISTS (SELECT 1 FROM pipeline_jobs r WHERE r.status='running'
                     AND r.kind NOT IN ('l3_recompute','app_run'))))
             AND NOT EXISTS (SELECT 1 FROM pipeline_jobs r WHERE r.status='running'
                 AND (r.field_id IS NULL OR q.field_id IS NULL OR r.field_id=q.field_id))
@@ -515,6 +537,8 @@ pub async fn claim_parallel_job(
     .fetch_optional(pool)
     .await?;
 
+    #[cfg(feature = "hosted")]
+    tx.commit().await?;
     row.as_ref().map(job_from_row).transpose()
 }
 
@@ -526,7 +550,7 @@ pub async fn complete_job(
 ) -> Result<(), PipelineError> {
     let now_ts = format_ts(now);
     let result = sqlx::query(
-        "UPDATE pipeline_jobs SET status = 'succeeded', finished_at = ?, updated_at = ? WHERE job_id = ?",
+        "UPDATE pipeline_jobs SET status = 'succeeded', finished_at = $1, updated_at = $2 WHERE job_id = $3",
     )
     .bind(&now_ts)
     .bind(&now_ts)
@@ -566,8 +590,8 @@ pub async fn fail_job(
         sqlx::query(
             r#"
             UPDATE pipeline_jobs
-            SET status = 'queued', run_after = ?, last_error = ?, updated_at = ?
-            WHERE job_id = ?
+            SET status = 'queued', run_after = $1, last_error = $2, updated_at = $3
+            WHERE job_id = $4
             "#,
         )
         .bind(&run_after_ts)
@@ -580,8 +604,8 @@ pub async fn fail_job(
         sqlx::query(
             r#"
             UPDATE pipeline_jobs
-            SET status = 'dead', last_error = ?, finished_at = ?, updated_at = ?
-            WHERE job_id = ?
+            SET status = 'dead', last_error = $1, finished_at = $2, updated_at = $3
+            WHERE job_id = $4
             "#,
         )
         .bind(error_msg)
@@ -628,7 +652,7 @@ pub async fn reset_orphaned_running_jobs(pool: &DbPool) -> Result<OrphanRecovery
         UPDATE pipeline_jobs
         SET status = 'dead',
             last_error = 'worker exited while running this job; attempts exhausted',
-            finished_at = ?, updated_at = ?
+            finished_at = $1, updated_at = $2
         WHERE status = 'running' AND attempts >= max_attempts
         "#,
     )
@@ -640,7 +664,7 @@ pub async fn reset_orphaned_running_jobs(pool: &DbPool) -> Result<OrphanRecovery
     let requeued = sqlx::query(
         r#"
         UPDATE pipeline_jobs
-        SET status = 'queued', claimed_at = NULL, updated_at = ?
+        SET status = 'queued', claimed_at = NULL, updated_at = $1
         WHERE status = 'running'
         "#,
     )
@@ -661,7 +685,7 @@ pub async fn list_jobs(
 ) -> Result<Vec<PipelineJob>, PipelineError> {
     let rows = match field_id {
         Some(field_id) => sqlx::query(
-            "SELECT * FROM pipeline_jobs WHERE field_id = ? ORDER BY created_at ASC, job_key ASC",
+            "SELECT * FROM pipeline_jobs WHERE field_id = $1 ORDER BY created_at ASC, job_key ASC",
         )
         .bind(field_id)
         .fetch_all(pool)
@@ -677,7 +701,7 @@ pub async fn list_jobs(
 
 /// Look up one job by id.
 pub async fn get_job(pool: &DbPool, job_id: &str) -> Result<Option<PipelineJob>, PipelineError> {
-    let row = sqlx::query("SELECT * FROM pipeline_jobs WHERE job_id = ?")
+    let row = sqlx::query("SELECT * FROM pipeline_jobs WHERE job_id = $1")
         .bind(job_id)
         .fetch_optional(pool)
         .await?;
@@ -689,7 +713,7 @@ pub async fn find_job_by_key(
     pool: &DbPool,
     job_key: &str,
 ) -> Result<Option<PipelineJob>, PipelineError> {
-    let row = sqlx::query("SELECT * FROM pipeline_jobs WHERE job_key = ?")
+    let row = sqlx::query("SELECT * FROM pipeline_jobs WHERE job_key = $1")
         .bind(job_key)
         .fetch_optional(pool)
         .await?;
@@ -728,6 +752,7 @@ pub(crate) async fn list_visible_jobs(
     }
     sql.push_str(" ORDER BY created_at DESC, job_key DESC LIMIT ?");
 
+    let sql = crate::db::parameters(&sql);
     let mut query = sqlx::query(&sql).bind(org).bind(org);
     if let Some(field_id) = &filter.field_id {
         query = query.bind(field_id);
@@ -760,10 +785,10 @@ pub async fn retry_job(
     sqlx::query(
         r#"
         UPDATE pipeline_jobs
-        SET status = 'queued', attempts = 0, run_after = ?,
+        SET status = 'queued', attempts = 0, run_after = $1,
             claimed_at = NULL, started_at = NULL, finished_at = NULL,
-            last_error = NULL, updated_at = ?
-        WHERE job_id = ?
+            last_error = NULL, updated_at = $2
+        WHERE job_id = $3
         "#,
     )
     .bind(&now_ts)
@@ -811,7 +836,7 @@ fn subscription_id_for(field_id: &str, dataset: &str) -> String {
     format!("sub:{dataset}:{field_id}")
 }
 
-fn subscription_from_row(row: &SqliteRow) -> Result<SubscriptionRecord, PipelineError> {
+fn subscription_from_row(row: &DbRow) -> Result<SubscriptionRecord, PipelineError> {
     let indices_json: String = row.get("indices_json");
     Ok(SubscriptionRecord {
         subscription_id: row.get("subscription_id"),
@@ -846,7 +871,7 @@ pub async fn upsert_subscription(
             (subscription_id, field_id, dataset, indices_json, cadence_hours,
              max_cloud_cover, lookback_days, status, last_checked_at,
              created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', NULL, $8, $9)
         ON CONFLICT(field_id, dataset) DO UPDATE SET
             indices_json = excluded.indices_json,
             cadence_hours = excluded.cadence_hours,
@@ -868,7 +893,7 @@ pub async fn upsert_subscription(
     .await?;
 
     let row =
-        sqlx::query("SELECT * FROM satellite_subscriptions WHERE field_id = ? AND dataset = ?")
+        sqlx::query("SELECT * FROM satellite_subscriptions WHERE field_id = $1 AND dataset = $2")
             .bind(&upsert.field_id)
             .bind(&upsert.dataset)
             .fetch_one(pool)
@@ -883,7 +908,7 @@ pub async fn list_subscriptions(
 ) -> Result<Vec<SubscriptionRecord>, PipelineError> {
     let rows = match field_id {
         Some(field_id) => sqlx::query(
-            "SELECT * FROM satellite_subscriptions WHERE field_id = ? ORDER BY subscription_id ASC",
+            "SELECT * FROM satellite_subscriptions WHERE field_id = $1 ORDER BY subscription_id ASC",
         )
         .bind(field_id)
         .fetch_all(pool)
@@ -904,7 +929,7 @@ pub async fn find_subscription(
     dataset: &str,
 ) -> Result<Option<SubscriptionRecord>, PipelineError> {
     let row =
-        sqlx::query("SELECT * FROM satellite_subscriptions WHERE field_id = ? AND dataset = ?")
+        sqlx::query("SELECT * FROM satellite_subscriptions WHERE field_id = $1 AND dataset = $2")
             .bind(field_id)
             .bind(dataset)
             .fetch_optional(pool)
@@ -920,7 +945,7 @@ pub async fn set_subscription_status(
     now: DateTime<Utc>,
 ) -> Result<(), PipelineError> {
     let result = sqlx::query(
-        "UPDATE satellite_subscriptions SET status = ?, updated_at = ? WHERE subscription_id = ?",
+        "UPDATE satellite_subscriptions SET status = $1, updated_at = $2 WHERE subscription_id = $3",
     )
     .bind(status)
     .bind(format_ts(now))
@@ -977,7 +1002,7 @@ pub async fn touch_subscription_checked(
 ) -> Result<(), PipelineError> {
     let now_ts = format_ts(now);
     let result = sqlx::query(
-        "UPDATE satellite_subscriptions SET last_checked_at = ?, updated_at = ? WHERE subscription_id = ?",
+        "UPDATE satellite_subscriptions SET last_checked_at = $1, updated_at = $2 WHERE subscription_id = $3",
     )
     .bind(&now_ts)
     .bind(&now_ts)

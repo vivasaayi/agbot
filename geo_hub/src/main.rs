@@ -86,6 +86,11 @@ async fn main() -> anyhow::Result<()> {
         .ensure_data_dirs()
         .context("failed to create data directories")?;
 
+    #[cfg(feature = "hosted")]
+    if matches!(command, Command::Backup(_) | Command::Restore(_)) {
+        bail!("Use PostgreSQL dump and restore for the hosted database");
+    }
+
     // Database file management runs before opening a pool or bootstrapping:
     // restore replaces the database file, and bootstrap would otherwise
     // recreate/seed it first.

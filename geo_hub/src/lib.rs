@@ -11,6 +11,7 @@ mod change_tile;
 pub mod composite_rasters;
 pub mod config;
 pub mod crop_health_run;
+#[cfg_attr(feature = "hosted", path = "hosted.rs")]
 pub mod db;
 pub mod dnbr_rasters;
 mod drone_storage;

@@ -31,18 +31,40 @@ pub struct Edit {
 struct Saved {
     zone_id: String,
     name: String,
-    #[sqlx(rename = "ring_json")]
-    ring: sqlx::types::Json<Vec<[f64; 2]>>,
+    #[sqlx(rename = "ring_json", try_from = "String")]
+    ring: StoredRing,
     area_ha: f64,
     version: i64,
-    archived: bool,
+    #[sqlx(try_from = "i64")]
+    archived: StoredFlag,
     updated_at: String,
+}
+
+#[derive(Serialize)]
+struct StoredRing(Vec<[f64; 2]>);
+impl TryFrom<String> for StoredRing {
+    type Error = serde_json::Error;
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        serde_json::from_str(&text).map(Self)
+    }
+}
+#[derive(Serialize)]
+struct StoredFlag(bool);
+impl TryFrom<i64> for StoredFlag {
+    type Error = &'static str;
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self(false)),
+            1 => Ok(Self(true)),
+            _ => Err("invalid archive flag"),
+        }
+    }
 }
 
 const PRIVATE: [(header::HeaderName, &str); 1] = [(header::CACHE_CONTROL, "private, no-store")];
 
 async fn boundary(state: &AppState, org: &str, field: &str) -> AppResult<String> {
-    sqlx::query_scalar("SELECT boundary_json FROM fields WHERE owner=? AND field_id=?")
+    sqlx::query_scalar("SELECT boundary_json FROM fields WHERE owner=$1 AND field_id=$2")
         .bind(org)
         .bind(field)
         .fetch_optional(&state.pool)
@@ -58,7 +80,7 @@ pub async fn list(
 ) -> AppResult<impl IntoResponse> {
     boundary(&state, &identity.org_id, &field).await?;
     let rows = sqlx::query_as::<_, Saved>(
-        "SELECT * FROM management_zones WHERE org_id=? AND field_id=? ORDER BY archived,name",
+        "SELECT * FROM management_zones WHERE org_id=$1 AND field_id=$2 ORDER BY archived,name",
     )
     .bind(&identity.org_id)
     .bind(field)
@@ -132,16 +154,16 @@ async fn save(
     // Concurrent edits must match the revision the client originally read.
     let row = if let Some((id, version, archived)) = edit {
         let result = sqlx::query_as::<_, Saved>(
-            "UPDATE management_zones SET name=?,ring_json=?,area_ha=?,archived=?,
-             updated_by=?,updated_at=?,version=version+1
-             WHERE zone_id=? AND field_id=? AND org_id=? AND version=?
-             AND EXISTS(SELECT 1 FROM fields WHERE field_id=? AND owner=? AND boundary_json=?)
+            "UPDATE management_zones SET name=$1,ring_json=$2,area_ha=$3,archived=$4,
+             updated_by=$5,updated_at=$6,version=version+1
+             WHERE zone_id=$7 AND field_id=$8 AND org_id=$9 AND version=$10
+             AND EXISTS(SELECT 1 FROM fields WHERE field_id=$11 AND owner=$12 AND boundary_json=$13)
              RETURNING *",
         )
         .bind(name)
         .bind(ring)
         .bind(zone.area_ha)
-        .bind(archived)
+        .bind(i64::from(archived))
         .bind(&identity.account_id)
         .bind(now)
         .bind(&id)
@@ -156,7 +178,7 @@ async fn save(
         .map_err(write_error)?;
         if result.is_none() {
             let existing: Option<i64> = sqlx::query_scalar(
-                "SELECT version FROM management_zones WHERE zone_id=? AND field_id=? AND org_id=?",
+                "SELECT version FROM management_zones WHERE zone_id=$1 AND field_id=$2 AND org_id=$3",
             )
             .bind(id)
             .bind(field)
@@ -172,7 +194,7 @@ async fn save(
     } else {
         sqlx::query_as::<_,Saved>(
             "INSERT INTO management_zones(zone_id,field_id,org_id,name,ring_json,area_ha,updated_by,updated_at)
-             SELECT ?,field_id,owner,?,?,?,?,? FROM fields WHERE field_id=? AND owner=? AND boundary_json=? RETURNING *")
+             SELECT $1,field_id,owner,$2,$3,$4,$5,$6 FROM fields WHERE field_id=$7 AND owner=$8 AND boundary_json=$9 RETURNING *")
             .bind(uuid::Uuid::new_v4().to_string()).bind(name).bind(ring).bind(zone.area_ha)
             .bind(&identity.account_id).bind(now).bind(field).bind(org).bind(raw)
             .fetch_optional(&state.pool).await.map_err(write_error)?

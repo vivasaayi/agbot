@@ -153,7 +153,7 @@ pub async fn create_field(
     sqlx::query(
         r#"
         INSERT INTO fields (field_id, farm_id, owner, name, crop, season, notes, boundary_json, status, created_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(&field.field_id)
@@ -196,7 +196,7 @@ pub async fn link_field_to_farm(
         .ok_or(AppError::NotFound)?;
 
     let updated_at = current_record_timestamp();
-    sqlx::query("UPDATE fields SET farm_id = ?2, owner = ?3, updated_at = ?4 WHERE field_id = ?1")
+    sqlx::query("UPDATE fields SET farm_id = $2, owner = $3, updated_at = $4 WHERE field_id = $1")
         .bind(&field_id)
         .bind(&farm_id)
         .bind(&farm.owner)

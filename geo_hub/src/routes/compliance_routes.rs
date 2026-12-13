@@ -52,10 +52,10 @@ pub async fn list_compliance_records(
         SELECT record_id, version, record_type, org_id, field_id, flight_id, created_at,
                actor, provenance_ref, prior_version, change_reason, payload_json
         FROM compliance_records
-        WHERE (?1 IS NULL OR record_id = ?1)
-          AND (?2 IS NULL OR record_type = ?2)
-          AND (?3 IS NULL OR org_id = ?3)
-          AND (?4 IS NULL OR field_id = ?4)
+        WHERE ($1 IS NULL OR record_id = $1)
+          AND ($2 IS NULL OR record_type = $2)
+          AND ($3 IS NULL OR org_id = $3)
+          AND ($4 IS NULL OR field_id = $4)
         ORDER BY record_id ASC, version ASC
         "#,
     )
@@ -297,8 +297,8 @@ pub async fn list_airspace_zones(
         SELECT zone_id, zone_class, crs, geometry_json, min_lon, min_lat, max_lon, max_lat,
                effective_from, effective_to, source, created_at
         FROM compliance_airspace_zones
-        WHERE (?1 IS NULL OR zone_id = ?1)
-          AND (?2 IS NULL OR zone_class = ?2)
+        WHERE ($1 IS NULL OR zone_id = $1)
+          AND ($2 IS NULL OR zone_class = $2)
         ORDER BY zone_id ASC
         "#,
     )
@@ -325,10 +325,10 @@ pub async fn query_airspace_zones_for_point(
         SELECT zone_id, zone_class, crs, geometry_json, min_lon, min_lat, max_lon, max_lat,
                effective_from, effective_to, source, created_at
         FROM compliance_airspace_zones
-        WHERE min_lon <= ?1
-          AND max_lon >= ?1
-          AND min_lat <= ?2
-          AND max_lat >= ?2
+        WHERE min_lon <= $1
+          AND max_lon >= $1
+          AND min_lat <= $2
+          AND max_lat >= $2
         ORDER BY zone_id ASC
         "#,
     )

@@ -23,7 +23,7 @@ pub async fn register_crop_model(
         r#"
         INSERT INTO crop_models
             (model_id, version, task, training_set_ref, metrics_json, provenance_ref, created_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&record.model_id)
@@ -51,7 +51,7 @@ pub async fn list_crop_models(
             r#"
             SELECT model_id, version, task, training_set_ref, metrics_json, provenance_ref, created_at
             FROM crop_models
-            WHERE task = ?1
+            WHERE task = $1
             ORDER BY created_at DESC, model_id ASC, version ASC
             "#,
         )

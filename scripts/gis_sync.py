@@ -32,14 +32,49 @@ def publish():
             )
 
 
+def publish_hosted():
+    from datetime import datetime
+    import boto3
+    import psycopg
+    from raster_authority import enqueue
+
+    root = Path("/opt/agbot/data")
+    s3 = boto3.client("s3")
+    with psycopg.connect(autocommit=True, row_factory=psycopg.rows.dict_row) as db:
+        pending = db.execute(
+            "SELECT * FROM hosted.pending_ndvi ORDER BY product_id LIMIT 100"
+        ).fetchall()
+        for row in pending:
+            path = (root / row["path"]).resolve(strict=True)
+            if not path.is_relative_to(root) or not path.is_file():
+                raise ValueError("invalid ingest path")
+            enqueue(
+                db,
+                s3,
+                "agbot-ndvi",
+                path,
+                row["field_id"],
+                row["product_id"],
+                datetime.fromisoformat(row["temporal_start"].replace("Z", "+00:00")),
+                row["source_id"],
+                row["gsd_m_per_px"],
+                row["checksum_sha256"],
+            )
+        return len(pending)
+
+
 def main(mode):
     if mode == "initialize":
         return refresh(Path("/snapshot.db"), COMMAND, initialize_empty=True)
-    if mode not in ("project", "publish"):
+    if mode not in ("project", "publish", "hosted"):
         raise ValueError("unknown mode")
     while True:
         try:
-            result = sync(SOURCE, COMMAND) if mode == "project" else publish()
+            result = (
+                sync(SOURCE, COMMAND)
+                if mode == "project"
+                else (publish_hosted() if mode == "hosted" else publish())
+            )
             print(mode, result, flush=True)
             Path("/tmp/success").touch()
         except Exception as exc:

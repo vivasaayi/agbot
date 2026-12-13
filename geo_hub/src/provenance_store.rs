@@ -16,7 +16,7 @@ use provenance::{
     ProvenanceParameters,
 };
 use serde::Serialize;
-use sqlx::{Executor, Row, Sqlite};
+use sqlx::{Executor, Row};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -47,7 +47,7 @@ pub async fn append_lineage<'e, E>(
     record: &LineageRecord,
 ) -> Result<(), ProvenanceStoreError>
 where
-    E: Executor<'e, Database = Sqlite>,
+    E: Executor<'e, Database = crate::db::Backend>,
 {
     let inputs_json = serde_json::to_string(&record.inputs).map_err(|source| {
         ProvenanceStoreError::Serialize {
@@ -66,11 +66,10 @@ where
 
     sqlx::query(
         r#"
-        INSERT OR IGNORE INTO provenance_lineage_records (
+        INSERT INTO provenance_lineage_records (
             artifact_id, kind, inputs_json, method, parameters_json, operator,
             actor_id, actor_kind, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        "#,
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING"#,
     )
     .bind(&record.artifact_id)
     .bind(&kind)
@@ -111,7 +110,7 @@ pub async fn get_lineage(
         SELECT artifact_id, kind, inputs_json, method, parameters_json, operator,
                actor_id, actor_kind, created_at
         FROM provenance_lineage_records
-        WHERE artifact_id = ?
+        WHERE artifact_id = $1
         "#,
     )
     .bind(artifact_id)
@@ -150,7 +149,7 @@ pub async fn trace_for_org(
             SELECT input.value FROM chain
             JOIN provenance_lineage_records l ON l.artifact_id=chain.id
             JOIN catalog_products p ON p.product_id=l.artifact_id
-            JOIN json_each(l.inputs_json) input
+            CROSS JOIN json_each(l.inputs_json) input
             WHERE {visible}
          )
          SELECT l.* FROM chain
@@ -159,6 +158,7 @@ pub async fn trace_for_org(
          WHERE {visible}",
         visible = crate::catalog::VISIBLE_PRODUCT
     );
+    let sql = crate::db::parameters(&sql);
     let mut query = sqlx::query(&sql).bind(artifact_id);
     for _ in 0..6 {
         query = query.bind(org);
@@ -192,7 +192,7 @@ async fn hydrate(pool: &DbPool) -> Result<LineageLedger, ProvenanceStoreError> {
 }
 
 fn decode_lineage_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> Result<LineageRecord, ProvenanceStoreError> {
     let inputs_json: String = row.get("inputs_json");
     let inputs = serde_json::from_str::<Vec<String>>(&inputs_json).map_err(|source| {

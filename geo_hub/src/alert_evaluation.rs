@@ -327,11 +327,20 @@ async fn persist_classification(
 ) -> Result<(), AlertEvaluationError> {
     sqlx::query(
         r#"
-        INSERT OR REPLACE INTO alert_severity_classification
+        INSERT INTO alert_severity_classification
             (alert_id, rule_severity, classified_severity, hard_override_downstream,
              metric, observed_value, threshold_value, method_version, explanation, classified_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ON CONFLICT (alert_id) DO UPDATE SET
+            rule_severity=excluded.rule_severity,
+            classified_severity=excluded.classified_severity,
+            hard_override_downstream=excluded.hard_override_downstream,
+            metric=excluded.metric,
+            observed_value=excluded.observed_value,
+            threshold_value=excluded.threshold_value,
+            method_version=excluded.method_version,
+            explanation=excluded.explanation,
+            classified_at=excluded.classified_at"#,
     )
     .bind(&classification.alert_id)
     .bind(classification.rule_severity.as_str())
@@ -354,7 +363,7 @@ pub async fn get_severity_classification(
     alert_id: &str,
 ) -> Result<Option<AlertSeverityClassification>, AlertEvaluationError> {
     use sqlx::Row;
-    let Some(row) = sqlx::query("SELECT * FROM alert_severity_classification WHERE alert_id = ?")
+    let Some(row) = sqlx::query("SELECT * FROM alert_severity_classification WHERE alert_id = $1")
         .bind(alert_id)
         .fetch_optional(pool)
         .await?
@@ -427,11 +436,21 @@ async fn persist_alert(
     })?;
     sqlx::query(
         r#"
-        INSERT OR REPLACE INTO fired_alerts
+        INSERT INTO fired_alerts
             (alert_id, matched_rule_id, source_finding_id, field_id, event_type,
              subject_ref, severity, channels_json, evidence_refs_json, explanation, fired_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (alert_id) DO UPDATE SET
+            matched_rule_id=excluded.matched_rule_id,
+            source_finding_id=excluded.source_finding_id,
+            field_id=excluded.field_id,
+            event_type=excluded.event_type,
+            subject_ref=excluded.subject_ref,
+            severity=excluded.severity,
+            channels_json=excluded.channels_json,
+            evidence_refs_json=excluded.evidence_refs_json,
+            explanation=excluded.explanation,
+            fired_at=excluded.fired_at"#,
     )
     .bind(&alert.alert_id)
     .bind(&alert.matched_rule_id)
@@ -482,7 +501,7 @@ pub async fn list_field_alerts(
         SELECT f.*, c.classified_severity AS classified_severity
         FROM fired_alerts f
         LEFT JOIN alert_severity_classification c ON c.alert_id = f.alert_id
-        WHERE f.field_id = ? ORDER BY f.fired_at DESC, f.alert_id ASC
+        WHERE f.field_id = $1 ORDER BY f.fired_at DESC, f.alert_id ASC
         "#,
     )
     .bind(field_id)
@@ -531,7 +550,7 @@ pub async fn get_fired_alert(
     alert_id: &str,
 ) -> Result<Option<FiredAlertRecord>, AlertEvaluationError> {
     use sqlx::Row;
-    let Some(row) = sqlx::query("SELECT * FROM fired_alerts WHERE alert_id = ?")
+    let Some(row) = sqlx::query("SELECT * FROM fired_alerts WHERE alert_id = $1")
         .bind(alert_id)
         .fetch_optional(pool)
         .await?

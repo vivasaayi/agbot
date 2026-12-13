@@ -1,0 +1,10 @@
+# Apply after the application writer has been migrated. Do not enable the
+# legacy sync profile or start a second writer against the archived volume.
+services:
+  publish:
+    profiles: !override [hosted]
+    command: [hosted]
+    volumes: !override
+      - socket:/run/gis:ro
+      - artifacts:/opt/agbot/data:ro
+      - ${GIS_PRIVATE}/rustfs.crt:/ca.crt:ro

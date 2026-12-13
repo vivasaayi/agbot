@@ -57,7 +57,7 @@ async fn upsert_fields(state: &AppState, fields: &[FieldRecord]) -> AppResult<Ve
         sqlx::query(
             r#"
             INSERT INTO fields (field_id, farm_id, owner, name, crop, season, notes, boundary_json, status, created_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             ON CONFLICT(field_id) DO UPDATE SET
                 farm_id = excluded.farm_id,
                 owner = excluded.owner,
@@ -100,7 +100,7 @@ pub async fn list_farms(
     let (status, page, page_size, limit, offset) = farm_field_page_window(&list_query);
 
     let total_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM farms WHERE (?1 IS NULL OR owner = ?1) AND status = ?2",
+        "SELECT COUNT(*) FROM farms WHERE ($1 IS NULL OR owner = $1) AND status = $2",
     )
     .bind(&org_filter)
     .bind(status.as_str())
@@ -113,9 +113,9 @@ pub async fn list_farms(
         SELECT farm_id, owner, name, notes, status, created_at,
                COALESCE(NULLIF(updated_at, ''), created_at) AS updated_at
         FROM farms
-        WHERE (?1 IS NULL OR owner = ?1) AND status = ?2
+        WHERE ($1 IS NULL OR owner = $1) AND status = $2
         ORDER BY name ASC, farm_id ASC
-        LIMIT ?3 OFFSET ?4
+        LIMIT $3 OFFSET $4
         "#,
     )
     .bind(&org_filter)
@@ -155,7 +155,7 @@ pub async fn create_farm(
     sqlx::query(
         r#"
         INSERT INTO farms (farm_id, owner, name, notes, status, created_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&farm.farm_id)
@@ -195,8 +195,8 @@ pub async fn update_farm(
     sqlx::query(
         r#"
         UPDATE farms
-        SET name = ?2, notes = ?3, updated_at = ?4
-        WHERE farm_id = ?1
+        SET name = $2, notes = $3, updated_at = $4
+        WHERE farm_id = $1
         "#,
     )
     .bind(&farm.farm_id)
@@ -219,13 +219,13 @@ pub async fn delete_farm(
     load_owned_farm(&state, &identity, &farm_id).await?;
 
     let updated_at = current_record_timestamp();
-    sqlx::query("UPDATE fields SET farm_id = NULL, updated_at = ?2 WHERE farm_id = ?1")
+    sqlx::query("UPDATE fields SET farm_id = NULL, updated_at = $2 WHERE farm_id = $1")
         .bind(&farm_id)
         .bind(&updated_at)
         .execute(&state.pool)
         .await
         .map_err(Error::from)?;
-    sqlx::query("DELETE FROM farms WHERE farm_id = ?1")
+    sqlx::query("DELETE FROM farms WHERE farm_id = $1")
         .bind(&farm_id)
         .execute(&state.pool)
         .await
@@ -246,7 +246,7 @@ pub async fn list_farm_fields(
     let list_query = query.list_query();
     let (status, page, page_size, limit, offset) = farm_field_page_window(&list_query);
     let total_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM fields WHERE farm_id = ?1 AND (?2 IS NULL OR owner = ?2) AND status = ?3",
+        "SELECT COUNT(*) FROM fields WHERE farm_id = $1 AND ($2 IS NULL OR owner = $2) AND status = $3",
     )
     .bind(&farm_id)
     .bind(&org_filter)
@@ -260,9 +260,9 @@ pub async fn list_farm_fields(
         SELECT field_id, farm_id, owner, name, crop, season, notes, boundary_json, status,
                created_at, COALESCE(NULLIF(updated_at, ''), created_at) AS updated_at
         FROM fields
-        WHERE farm_id = ?1 AND (?2 IS NULL OR owner = ?2) AND status = ?3
+        WHERE farm_id = $1 AND ($2 IS NULL OR owner = $2) AND status = $3
         ORDER BY COALESCE(season, '') DESC, name ASC, field_id ASC
-        LIMIT ?4 OFFSET ?5
+        LIMIT $4 OFFSET $5
         "#,
     )
     .bind(&farm_id)
@@ -299,7 +299,7 @@ pub async fn list_farm_field_history(
         SELECT field_id, farm_id, owner, name, crop, season, notes, boundary_json, status,
                created_at, COALESCE(NULLIF(updated_at, ''), created_at) AS updated_at
         FROM fields
-        WHERE farm_id = ?1 AND status = 'active'
+        WHERE farm_id = $1 AND status = 'active'
         ORDER BY COALESCE(season, '') DESC, name ASC, field_id ASC
         "#,
     )
@@ -324,7 +324,7 @@ pub async fn list_fields(
     let list_query = query.list_query();
     let (status, page, page_size, limit, offset) = farm_field_page_window(&list_query);
     let total_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM fields WHERE (?1 IS NULL OR owner = ?1) AND status = ?2",
+        "SELECT COUNT(*) FROM fields WHERE ($1 IS NULL OR owner = $1) AND status = $2",
     )
     .bind(&org_filter)
     .bind(status.as_str())
@@ -337,9 +337,9 @@ pub async fn list_fields(
         SELECT field_id, farm_id, owner, name, crop, season, notes, boundary_json, status,
                created_at, COALESCE(NULLIF(updated_at, ''), created_at) AS updated_at
         FROM fields
-        WHERE (?1 IS NULL OR owner = ?1) AND status = ?2
+        WHERE ($1 IS NULL OR owner = $1) AND status = $2
         ORDER BY name ASC, field_id ASC
-        LIMIT ?3 OFFSET ?4
+        LIMIT $3 OFFSET $4
         "#,
     )
     .bind(&org_filter)
@@ -372,7 +372,7 @@ pub async fn list_field_boundaries(
     let list_query = query.list_query();
     let (status, page, page_size, limit, offset) = farm_field_page_window(&list_query);
     let total_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM fields WHERE (?1 IS NULL OR owner = ?1) AND status = ?2",
+        "SELECT COUNT(*) FROM fields WHERE ($1 IS NULL OR owner = $1) AND status = $2",
     )
     .bind(&org_filter)
     .bind(status.as_str())
@@ -385,9 +385,9 @@ pub async fn list_field_boundaries(
         SELECT field_id, farm_id, owner, name, crop, season, notes, boundary_json, status,
                created_at, COALESCE(NULLIF(updated_at, ''), created_at) AS updated_at
         FROM fields
-        WHERE (?1 IS NULL OR owner = ?1) AND status = ?2
+        WHERE ($1 IS NULL OR owner = $1) AND status = $2
         ORDER BY name ASC, field_id ASC
-        LIMIT ?3 OFFSET ?4
+        LIMIT $3 OFFSET $4
         "#,
     )
     .bind(&org_filter)
@@ -423,7 +423,7 @@ pub async fn export_fields_geojson(
         SELECT field_id, farm_id, owner, name, crop, season, notes, boundary_json, status,
                created_at, COALESCE(NULLIF(updated_at, ''), created_at) AS updated_at
         FROM fields
-        WHERE status = 'active' AND (?1 IS NULL OR owner = ?1)
+        WHERE status = 'active' AND ($1 IS NULL OR owner = $1)
         ORDER BY name ASC, field_id ASC
         "#,
     )

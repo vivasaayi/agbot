@@ -56,3 +56,6 @@ raster_io = { path = "../raster_io", features = ["remote", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 image = { workspace = true }
 chrono = { workspace = true }
+
+[features]
+hosted = []

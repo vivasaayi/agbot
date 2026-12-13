@@ -48,11 +48,11 @@ pub async fn list_soil_iot_devices(
         SELECT device_id, org_id, field_id, zone_id, sensor_type, latitude, longitude, crs,
                calibration_profile_ref, status, created_at, updated_at
         FROM soil_iot_devices
-        WHERE (?1 IS NULL OR org_id = ?1)
-          AND (?2 IS NULL OR field_id = ?2)
-          AND (?3 IS NULL OR zone_id = ?3)
-          AND (?4 IS NULL OR status = ?4)
-          AND (?5 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=?5))
+        WHERE ($1 IS NULL OR org_id = $1)
+          AND ($2 IS NULL OR field_id = $2)
+          AND ($3 IS NULL OR zone_id = $3)
+          AND ($4 IS NULL OR status = $4)
+          AND ($5 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=$5))
         ORDER BY updated_at DESC, device_id ASC
         "#,
     )
@@ -112,7 +112,7 @@ pub async fn list_soil_iot_config_pushes(
         r#"
         SELECT push_id, device_id, config_version, pushed_at, push_status, failure_reason, updated_at
         FROM soil_iot_config_pushes
-        WHERE device_id = ?1
+        WHERE device_id = $1
         ORDER BY pushed_at ASC, push_id ASC
         "#,
     )
@@ -247,12 +247,12 @@ pub async fn list_soil_moisture_readings(
         r#"
         SELECT reading_id, field_id, zone_ref, value, source, captured_at, qa_flag, ingested_at
         FROM water_moisture_readings
-        WHERE (?1 IS NULL OR field_id = ?1)
-          AND (?2 IS NULL OR zone_ref = ?2)
-          AND (?3 IS NULL OR source = ?3)
-          AND (?4 IS NULL OR captured_at >= ?4)
-          AND (?5 IS NULL OR captured_at <= ?5)
-          AND (?6 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=?6))
+        WHERE ($1 IS NULL OR field_id = $1)
+          AND ($2 IS NULL OR zone_ref = $2)
+          AND ($3 IS NULL OR source = $3)
+          AND ($4 IS NULL OR captured_at >= $4)
+          AND ($5 IS NULL OR captured_at <= $5)
+          AND ($6 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=$6))
         ORDER BY captured_at ASC, reading_id ASC
         "#,
     )
@@ -285,11 +285,11 @@ pub async fn list_soil_moisture_rejections(
         r#"
         SELECT rejection_id, reading_id, field_id, zone_ref, source, captured_at, reason, rejected_at
         FROM water_moisture_reading_rejections
-        WHERE (?1 IS NULL OR field_id = ?1)
-          AND (?2 IS NULL OR reason = ?2)
-          AND (?3 IS NULL OR rejected_at >= ?3)
-          AND (?4 IS NULL OR rejected_at <= ?4)
-          AND (?5 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=?5))
+        WHERE ($1 IS NULL OR field_id = $1)
+          AND ($2 IS NULL OR reason = $2)
+          AND ($3 IS NULL OR rejected_at >= $3)
+          AND ($4 IS NULL OR rejected_at <= $4)
+          AND ($5 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=$5))
         ORDER BY rejected_at ASC, rejection_id ASC
         "#,
     )
@@ -357,10 +357,10 @@ pub async fn list_drought_indices(
         SELECT index_id, field_or_region_ref, index_type, value, period_start, period_end,
                accumulation_days, input_refs_json, method, computed_at
         FROM drought_indices
-        WHERE (?1 IS NULL OR field_or_region_ref = ?1)
-          AND (?2 IS NULL OR index_type = ?2)
-          AND (?3 IS NULL OR period_end >= ?3)
-          AND (?4 IS NULL OR period_start <= ?4)
+        WHERE ($1 IS NULL OR field_or_region_ref = $1)
+          AND ($2 IS NULL OR index_type = $2)
+          AND ($3 IS NULL OR period_end >= $3)
+          AND ($4 IS NULL OR period_start <= $4)
         ORDER BY period_end ASC, index_id ASC
         "#,
     )

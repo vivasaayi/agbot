@@ -48,9 +48,9 @@ pub async fn list_marketplace_accounts(
         r#"
         SELECT account_id, org_id, party_type, role_refs_json, status, created_at, updated_at
         FROM marketplace_accounts
-        WHERE (?1 IS NULL OR org_id = ?1)
-          AND (?2 IS NULL OR party_type = ?2)
-          AND (?3 IS NULL OR status = ?3)
+        WHERE ($1 IS NULL OR org_id = $1)
+          AND ($2 IS NULL OR party_type = $2)
+          AND ($3 IS NULL OR status = $3)
         ORDER BY created_at ASC, account_id ASC
         "#,
     )
@@ -141,9 +141,9 @@ pub async fn list_marketplace_catalog_items(
         r#"
         SELECT item_id, org_id, kind, category, name, unit_of_measure, owner_account_id, created_at
         FROM marketplace_catalog_items
-        WHERE (?1 IS NULL OR org_id = ?1)
-          AND (?2 IS NULL OR kind = ?2)
-          AND (?3 IS NULL OR category = ?3)
+        WHERE ($1 IS NULL OR org_id = $1)
+          AND ($2 IS NULL OR kind = $2)
+          AND ($3 IS NULL OR category = $3)
         ORDER BY created_at ASC, item_id ASC
         "#,
     )
@@ -227,8 +227,8 @@ pub async fn list_marketplace_listings(
         SELECT listing_id, item_id, org_id, price, currency, available_qty,
                window_from, window_to, status, created_at, updated_at
         FROM marketplace_listings
-        WHERE (?1 IS NULL OR org_id = ?1)
-          AND (?2 IS NULL OR status = ?2)
+        WHERE ($1 IS NULL OR org_id = $1)
+          AND ($2 IS NULL OR status = $2)
         ORDER BY created_at ASC, listing_id ASC
         "#,
     )
@@ -313,7 +313,7 @@ pub async fn list_marketplace_inventory(
         r#"
         SELECT inventory_id, item_id, org_id, on_hand, reserved, updated_at
         FROM marketplace_inventory
-        WHERE org_id = ?1
+        WHERE org_id = $1
         ORDER BY item_id ASC, inventory_id ASC
         "#,
     )
@@ -460,8 +460,8 @@ pub async fn list_marketplace_orders(
         SELECT order_id, org_id, listing_ref, buyer_account_id, qty, line_total,
                status, created_at, updated_at
         FROM marketplace_orders
-        WHERE org_id = ?1
-          AND (?2 IS NULL OR status = ?2)
+        WHERE org_id = $1
+          AND ($2 IS NULL OR status = $2)
         ORDER BY created_at ASC, order_id ASC
         "#,
     )
@@ -566,7 +566,7 @@ pub async fn list_marketplace_order_audits(
         r#"
         SELECT audit_id, order_id, from_status, to_status, actor_id, occurred_at
         FROM marketplace_order_audits
-        WHERE order_id = ?1
+        WHERE order_id = $1
         ORDER BY occurred_at ASC, audit_id ASC
         "#,
     )
@@ -639,9 +639,9 @@ pub async fn list_marketplace_fulfillments(
         SELECT fulfillment_id, order_ref, org_id, carrier_ref, tracking_ref,
                status, created_at, updated_at
         FROM marketplace_fulfillments
-        WHERE org_id = ?1
-          AND (?2 IS NULL OR order_ref = ?2)
-          AND (?3 IS NULL OR status = ?3)
+        WHERE org_id = $1
+          AND ($2 IS NULL OR order_ref = $2)
+          AND ($3 IS NULL OR status = $3)
         ORDER BY created_at ASC, fulfillment_id ASC
         "#,
     )
@@ -718,7 +718,7 @@ pub async fn list_marketplace_fulfillment_audits(
         r#"
         SELECT audit_id, fulfillment_id, from_status, to_status, actor_id, occurred_at
         FROM marketplace_fulfillment_audits
-        WHERE fulfillment_id = ?1
+        WHERE fulfillment_id = $1
         ORDER BY occurred_at ASC, audit_id ASC
         "#,
     )
@@ -777,9 +777,9 @@ pub async fn list_marketplace_ratings(
         SELECT rating_id, order_ref, rater_account_id, ratee_account_id,
                score, comment, org_scope, created_at
         FROM marketplace_ratings
-        WHERE org_scope = ?1
-          AND (?2 IS NULL OR order_ref = ?2)
-          AND (?3 IS NULL OR ratee_account_id = ?3)
+        WHERE org_scope = $1
+          AND ($2 IS NULL OR order_ref = $2)
+          AND ($3 IS NULL OR ratee_account_id = $3)
         ORDER BY created_at ASC, rating_id ASC
         "#,
     )
@@ -848,8 +848,8 @@ pub async fn list_marketplace_demand_forecasts(
                evidence_refs_json, status, uncertainty_low, uncertainty_high,
                method, created_at
         FROM marketplace_demand_forecasts
-        WHERE org_id = ?1
-          AND (?2 IS NULL OR field_id = ?2)
+        WHERE org_id = $1
+          AND ($2 IS NULL OR field_id = $2)
         ORDER BY created_at ASC, forecast_id ASC
         "#,
     )

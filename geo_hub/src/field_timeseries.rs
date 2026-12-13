@@ -337,7 +337,7 @@ pub async fn extract_and_append_field_stats(
         .ok_or_else(|| FieldTimeseriesError::NoTemporalStart(product.product_id.clone()))?;
 
     let boundary: Option<(String,)> =
-        sqlx::query_as("SELECT boundary_json FROM fields WHERE field_id = ?")
+        sqlx::query_as("SELECT boundary_json FROM fields WHERE field_id = $1")
             .bind(field_id)
             .fetch_optional(pool)
             .await?;
@@ -366,12 +366,11 @@ pub async fn extract_and_append_field_stats(
         let metric = satellite_metric(&product.kind, *stat);
         let result = sqlx::query(
             r#"
-            INSERT OR IGNORE INTO time_series_points (
+            INSERT INTO time_series_points (
                 entity_ref, metric, t, value_kind, scalar_value, source_ref,
                 created_at, metadata_json
             )
-            VALUES (?1, ?2, ?3, 'scalar', ?4, ?5, ?6, ?7)
-            "#,
+            VALUES ($1, $2, $3, 'scalar', $4, $5, $6, $7) ON CONFLICT DO NOTHING"#,
         )
         .bind(&entity_ref)
         .bind(&metric)
@@ -607,10 +606,10 @@ pub async fn query_field_series(
         r#"
         SELECT t, scalar_value, source_ref, metadata_json
         FROM time_series_points
-        WHERE entity_ref = ?1 AND metric = ?2
+        WHERE entity_ref = $1 AND metric = $2
           AND value_kind = 'scalar' AND scalar_value IS NOT NULL
-          AND (?3 IS NULL OR t >= ?3)
-          AND (?4 IS NULL OR t <= ?4)
+          AND ($3 IS NULL OR t >= $3)
+          AND ($4 IS NULL OR t <= $4)
         ORDER BY t, source_ref
         "#,
     )
@@ -667,7 +666,7 @@ pub async fn list_field_metrics(
     field_id: &str,
 ) -> Result<Vec<String>, FieldTimeseriesError> {
     let metrics = sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT metric FROM time_series_points WHERE entity_ref = ?1 ORDER BY metric",
+        "SELECT DISTINCT metric FROM time_series_points WHERE entity_ref = $1 ORDER BY metric",
     )
     .bind(field_entity_ref(field_id))
     .fetch_all(pool)

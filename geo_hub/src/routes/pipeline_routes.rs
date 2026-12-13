@@ -87,7 +87,7 @@ impl IntoResponse for PipelineRouteError {
 }
 
 async fn field_exists(pool: &crate::db::DbPool, field_id: &str) -> Result<bool, PipelineError> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT field_id FROM fields WHERE field_id = ?")
+    let row: Option<(String,)> = sqlx::query_as("SELECT field_id FROM fields WHERE field_id = $1")
         .bind(field_id)
         .fetch_optional(pool)
         .await?;
@@ -263,7 +263,7 @@ pub async fn run_pipeline_now(
 ) -> Result<Json<serde_json::Value>, PipelineRouteError> {
     if let Some(org) = identity.org_id() {
         let visible: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM fields WHERE field_id=? AND owner=?)")
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM fields WHERE field_id=$1 AND owner=$2)")
                 .bind(&body.field_id)
                 .bind(org)
                 .fetch_one(&state.pool)

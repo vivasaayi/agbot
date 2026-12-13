@@ -84,8 +84,8 @@ pub async fn list_collaboration_channels(
         r#"
         SELECT channel_id, org_id, field_ref, member_account_ids_json, created_at
         FROM collab_channels
-        WHERE org_id = ?1
-          AND (?2 IS NULL OR field_ref = ?2)
+        WHERE org_id = $1
+          AND ($2 IS NULL OR field_ref = $2)
         ORDER BY created_at ASC, channel_id ASC
         "#,
     )

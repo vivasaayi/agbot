@@ -6,6 +6,7 @@ services:
       dockerfile: ${PRODUCT_DOCKERFILE:-Dockerfile}
       target: runtime-appliance
       args:
+        GIS_FEATURES: ${AGBOT_GIS_FEATURES:-}
         AGRODRONE_COMMIT: ${AGBOT_SOURCE_COMMIT:-unknown}
     ports:
       - "${BIND_ADDRESS}:${PUBLISHED_PORT}:${APP_PORT}"

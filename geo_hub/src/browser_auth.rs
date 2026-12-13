@@ -176,7 +176,7 @@ async fn start_flow(
     let flow_state = generate_session_token();
     let verifier = generate_session_token();
     let now = Utc::now().timestamp();
-    sqlx::query("DELETE FROM portal_google_flows WHERE expires_at <= ?1")
+    sqlx::query("DELETE FROM portal_google_flows WHERE expires_at <= $1")
         .bind(now)
         .execute(&state.pool)
         .await
@@ -184,7 +184,7 @@ async fn start_flow(
     sqlx::query(
         "INSERT INTO portal_google_flows
          (state_hash, verifier_hash, link_session_id, return_path, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+         VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(hash_token(&flow_state))
     .bind(hash_token(&verifier))
@@ -268,7 +268,7 @@ async fn resolve_callback(
     // Drain RETURNING to completion before another request can redeem the state.
     let (link_session, path): (Option<String>, String) = sqlx::query_as(
         "DELETE FROM portal_google_flows
-         WHERE state_hash = ?1 AND verifier_hash = ?2 AND expires_at > ?3
+         WHERE state_hash = $1 AND verifier_hash = $2 AND expires_at > $3
          RETURNING link_session_id, return_path",
     )
     .bind(hash_token(&flow_state))
@@ -306,12 +306,12 @@ async fn complete_identity(
 ) -> AppResult<(String, Option<String>)> {
     if let Some(identity) = &link_identity {
         sqlx::query(
-            "INSERT OR IGNORE INTO portal_google_identities (subject, account_id)
-             SELECT ?1, a.account_id
+            "INSERT INTO portal_google_identities (subject, account_id)
+             SELECT $1, a.account_id
              FROM marketplace_accounts a
              JOIN portal_sessions s ON s.account_id = a.account_id
-             WHERE s.session_id = ?2 AND s.revoked_at IS NULL AND s.expires_at > ?3
-               AND a.status = 'active'",
+             WHERE s.session_id = $2 AND s.revoked_at IS NULL AND s.expires_at > $3
+               AND a.status = 'active' ON CONFLICT DO NOTHING",
         )
         .bind(subject)
         .bind(&identity.session_id)
@@ -325,7 +325,7 @@ async fn complete_identity(
         "SELECT a.account_id, a.org_id, a.party_type
          FROM portal_google_identities g
          JOIN marketplace_accounts a ON a.account_id = g.account_id
-         WHERE g.subject = ?1 AND a.status = 'active'",
+         WHERE g.subject = $1 AND a.status = 'active'",
     )
     .bind(subject)
     .fetch_optional(&state.pool)

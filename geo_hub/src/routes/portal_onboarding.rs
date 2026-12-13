@@ -64,13 +64,13 @@ pub async fn portal_create_field(
     let now = &field.created_at;
     let mut tx = state.pool.begin().await.map_err(Error::from)?;
     if let Some(farm) = new_farm {
-        sqlx::query("INSERT INTO farms (farm_id,owner,name,status,created_at,updated_at) VALUES (?,?,?,'active',?,?)")
+        sqlx::query("INSERT INTO farms (farm_id,owner,name,status,created_at,updated_at) VALUES ($1,$2,$3,'active',$4,$5)")
             .bind(farm.farm_id).bind(&identity.org_id).bind(farm.name).bind(now).bind(now)
             .execute(&mut *tx).await.map_err(Error::from)?;
     } else {
         // Recheck inside the transaction so a deleted/reassigned farm cannot be linked.
         let exists: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM farms WHERE farm_id=? AND owner=? AND status='active'",
+            "SELECT COUNT(*) FROM farms WHERE farm_id=$1 AND owner=$2 AND status='active'",
         )
         .bind(&field.farm_id)
         .bind(&identity.org_id)
@@ -81,15 +81,15 @@ pub async fn portal_create_field(
             return Err(AppError::NotFound);
         }
     }
-    sqlx::query("INSERT INTO fields (field_id,farm_id,owner,name,crop,season,boundary_json,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'active',?,?)")
+    sqlx::query("INSERT INTO fields (field_id,farm_id,owner,name,crop,season,boundary_json,status,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9)")
         .bind(&field.field_id).bind(&field.farm_id).bind(&identity.org_id).bind(&field.name)
         .bind(&field.crop).bind(&field.season).bind(serde_json::to_string(&field.boundary).map_err(Error::from)?)
         .bind(now).bind(now).execute(&mut *tx).await.map_err(Error::from)?;
-    sqlx::query("INSERT INTO satellite_subscriptions (subscription_id,field_id,dataset,indices_json,cadence_hours,max_cloud_cover,lookback_days,status,created_at,updated_at) VALUES (?,?,'landsat','[\"ndvi\"]',24,60,90,'active',?,?)")
+    sqlx::query("INSERT INTO satellite_subscriptions (subscription_id,field_id,dataset,indices_json,cadence_hours,max_cloud_cover,lookback_days,status,created_at,updated_at) VALUES ($1,$2,'landsat','[\"ndvi\"]',24,60,90,'active',$3,$4)")
         .bind(format!("sub:{}:landsat", field.field_id)).bind(&field.field_id).bind(now).bind(now)
         .execute(&mut *tx).await.map_err(Error::from)?;
     let payload = serde_json::json!({"field_id":field.field_id,"dataset":"landsat"});
-    sqlx::query("INSERT INTO pipeline_jobs (job_id,job_key,kind,field_id,dataset,payload_json,status,priority,run_after,created_at,updated_at) VALUES (?,?,'discover',?,'landsat',?,'queued',10,?,?,?)")
+    sqlx::query("INSERT INTO pipeline_jobs (job_id,job_key,kind,field_id,dataset,payload_json,status,priority,run_after,created_at,updated_at) VALUES ($1,$2,'discover',$3,'landsat',$4,'queued',10,$5,$6,$7)")
         .bind(format!("job:{}",Uuid::new_v4())).bind(crate::pipeline::discover_job_key(&field.field_id,"landsat"))
         .bind(&field.field_id).bind(payload.to_string()).bind(now).bind(now).bind(now)
         .execute(&mut *tx).await.map_err(Error::from)?;

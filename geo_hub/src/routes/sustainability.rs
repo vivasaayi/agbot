@@ -51,9 +51,9 @@ pub async fn list_sustainability_records(
         SELECT record_id, field_id, season_id, operation_id, metric_type, method_version,
                created_at, audit_id
         FROM sustainability_records
-        WHERE field_id = ?1
-          AND (?2 IS NULL OR season_id = ?2)
-          AND (?3 IS NULL OR metric_type = ?3)
+        WHERE field_id = $1
+          AND ($2 IS NULL OR season_id = $2)
+          AND ($3 IS NULL OR metric_type = $3)
         ORDER BY created_at ASC, record_id ASC
         "#,
     )
@@ -136,9 +136,9 @@ pub async fn list_carbon_footprints(
                factor_set_version, factors_json, evidence_refs_json, status, result_hash,
                computed_at
         FROM carbon_footprints
-        WHERE record_id = ?1
-          AND (?2 IS NULL OR operation_id = ?2)
-          AND (?3 IS NULL OR status = ?3)
+        WHERE record_id = $1
+          AND ($2 IS NULL OR operation_id = $2)
+          AND ($3 IS NULL OR status = $3)
         ORDER BY computed_at ASC, footprint_id ASC
         "#,
     )
@@ -210,7 +210,7 @@ pub async fn list_biomass_estimates(
         SELECT estimate_id, record_id, biomass_value, area, crs, extent_json,
                resolution_json, source_layer_refs_json, method_version, result_hash, computed_at
         FROM biomass_estimates
-        WHERE record_id = ?1
+        WHERE record_id = $1
         ORDER BY computed_at ASC, estimate_id ASC
         "#,
     )
@@ -290,8 +290,8 @@ pub async fn list_sustainability_baselines(
         SELECT baseline_id, field_id, season_id, metric_type, metric_value, source_record_id,
                method_version, evidence_refs_json, created_at
         FROM sustainability_baselines
-        WHERE field_id = ?1
-          AND (?2 IS NULL OR metric_type = ?2)
+        WHERE field_id = $1
+          AND ($2 IS NULL OR metric_type = $2)
         ORDER BY season_id ASC, metric_type ASC, baseline_id ASC
         "#,
     )
@@ -363,8 +363,8 @@ pub async fn list_sustainability_comparisons(
                current_source_record_id, evidence_refs_json, method_version, result_hash,
                compared_at
         FROM sustainability_comparisons
-        WHERE field_id = ?1
-          AND (?2 IS NULL OR status = ?2)
+        WHERE field_id = $1
+          AND ($2 IS NULL OR status = $2)
         ORDER BY compared_at ASC, comparison_id ASC
         "#,
     )
@@ -426,8 +426,8 @@ pub async fn list_sustainability_mrv_trails(
                method_version, crs, extent_json, parameters_json, audit_id, result_hash,
                rederived_result_hash, certification_ready, created_at
         FROM sustainability_mrv_trails
-        WHERE (?1 IS NULL OR output_ref = ?1)
-          AND (?2 IS NULL OR output_kind = ?2)
+        WHERE ($1 IS NULL OR output_ref = $1)
+          AND ($2 IS NULL OR output_kind = $2)
         ORDER BY created_at ASC, trail_id ASC
         "#,
     )
@@ -490,8 +490,8 @@ pub async fn list_biodiversity_proxies(
         SELECT proxy_id, field_id, heterogeneity_score, cover_fraction, uncertainty, status,
                crs, extent_json, source_layer_refs_json, method_version, result_hash, computed_at
         FROM biodiversity_proxies
-        WHERE field_id = ?1
-          AND (?2 IS NULL OR status = ?2)
+        WHERE field_id = $1
+          AND ($2 IS NULL OR status = $2)
         ORDER BY computed_at ASC, proxy_id ASC
         "#,
     )
@@ -554,8 +554,8 @@ pub async fn list_soil_carbon_proxies(
         SELECT proxy_id, record_id, field_id, proxy_value, uncertainty_low, uncertainty_high,
                status, evidence_refs_json, method_version, result_hash, computed_at
         FROM soil_carbon_proxies
-        WHERE field_id = ?1
-          AND (?2 IS NULL OR status = ?2)
+        WHERE field_id = $1
+          AND ($2 IS NULL OR status = $2)
         ORDER BY computed_at ASC, proxy_id ASC
         "#,
     )
@@ -620,9 +620,9 @@ pub async fn list_sustainability_kpis(
                direction, at_risk_fraction, status, evidence_refs_json, method_version,
                result_hash, computed_at
         FROM sustainability_kpis
-        WHERE field_id = ?1
-          AND (?2 IS NULL OR season_id = ?2)
-          AND (?3 IS NULL OR status = ?3)
+        WHERE field_id = $1
+          AND ($2 IS NULL OR season_id = $2)
+          AND ($3 IS NULL OR status = $3)
         ORDER BY computed_at ASC, kpi_id ASC
         "#,
     )

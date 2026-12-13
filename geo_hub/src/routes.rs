@@ -1683,7 +1683,7 @@ async fn collect_scene_products(
                spatial_ref_json, source_image_ids_json, source_scan_ids_json,
                publish_status, qa_report_ref, provenance_hash, downstream_consumers_json
         FROM products
-        WHERE scene_id = ?1
+        WHERE scene_id = $1
         "#,
     )
     .bind(scene_id)
@@ -1712,7 +1712,7 @@ async fn collect_scene_products(
 async fn load_layer_rows(
     state: &AppState,
     org: Option<&str>,
-) -> AppResult<Vec<sqlx::sqlite::SqliteRow>> {
+) -> AppResult<Vec<crate::db::DbRow>> {
     let rows = sqlx::query(
         r#"
         SELECT
@@ -1752,9 +1752,9 @@ async fn load_layer_rows(
         LEFT JOIN scene_ingests i ON i.scene_id = s.scene_id
         LEFT JOIN scene_spatial_refs sr ON sr.scene_id = s.scene_id
         LEFT JOIN fields f ON f.field_id = COALESCE(p.field_id, s.field_id)
-        WHERE ?1 IS NULL OR (CASE WHEN s.field_id IS NULL THEN s.owner ELSE
-            (SELECT owner FROM fields WHERE field_id=s.field_id) END=?1
-            AND (p.field_id IS NULL OR f.owner=?1))
+        WHERE $1 IS NULL OR (CASE WHEN s.field_id IS NULL THEN s.owner ELSE
+            (SELECT owner FROM fields WHERE field_id=s.field_id) END=$1
+            AND (p.field_id IS NULL OR f.owner=$1))
         ORDER BY s.acquired_at DESC, p.kind ASC
         "#,
     )
@@ -1769,7 +1769,7 @@ async fn load_layer_row(
     state: &AppState,
     scene_id: &str,
     kind: &str,
-) -> AppResult<Option<sqlx::sqlite::SqliteRow>> {
+) -> AppResult<Option<crate::db::DbRow>> {
     let row = sqlx::query(
         r#"
         SELECT
@@ -1809,7 +1809,7 @@ async fn load_layer_row(
         LEFT JOIN scene_ingests i ON i.scene_id = s.scene_id
         LEFT JOIN scene_spatial_refs sr ON sr.scene_id = s.scene_id
         LEFT JOIN fields f ON f.field_id = COALESCE(p.field_id, s.field_id)
-        WHERE p.scene_id = ?1 AND lower(p.kind) = lower(?2)
+        WHERE p.scene_id = $1 AND lower(p.kind) = lower($2)
         "#,
     )
     .bind(scene_id)
@@ -1820,7 +1820,7 @@ async fn load_layer_row(
     Ok(row)
 }
 
-fn layer_row_matches_query(row: &sqlx::sqlite::SqliteRow, query: &LayerListQuery) -> bool {
+fn layer_row_matches_query(row: &crate::db::DbRow, query: &LayerListQuery) -> bool {
     if !optional_filter_matches(
         row.get::<Option<String>, _>("field_id"),
         query.field_id.as_ref(),
@@ -1893,7 +1893,7 @@ fn open_data_catalog_entry_from_layer(
 }
 
 async fn layer_from_row(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
     strict: bool,
     stale_after_days: i64,
 ) -> AppResult<Option<LayerMetadata>> {
@@ -2042,7 +2042,7 @@ fn layer_freshness(
 }
 
 fn layer_field_coverage(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
     spatial_ref: &RasterSpatialRef,
 ) -> AppResult<(Option<f64>, Option<String>)> {
     let Some(boundary_json) = row.get::<Option<String>, _>("field_boundary_json") else {
@@ -2195,7 +2195,7 @@ fn build_product_summary(scene_id: &str, kind: &str, path: &FsPath) -> ProductSu
 
 fn product_summary_from_row(
     scene_id: &str,
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
     path: &FsPath,
 ) -> AppResult<ProductSummary> {
     let kind: String = row.get("kind");
@@ -2285,7 +2285,7 @@ fn optional_u32(value: Option<i64>) -> AppResult<Option<u32>> {
 
 async fn assert_scene_product_spatial_integrity(state: &AppState, scene_id: &str) -> AppResult<()> {
     let scene_row =
-        sqlx::query("SELECT scene_id, metadata_json, field_id FROM scenes WHERE scene_id = ?1")
+        sqlx::query("SELECT scene_id, metadata_json, field_id FROM scenes WHERE scene_id = $1")
             .bind(scene_id)
             .fetch_optional(&state.pool)
             .await
@@ -2596,7 +2596,7 @@ async fn build_scene_report(
     visibility: ReportVisibility,
 ) -> AppResult<ReportRecord> {
     let scene_row = sqlx::query(
-        "SELECT scene_id, sensor, acquired_at, data_path, metadata_json, field_id FROM scenes WHERE scene_id = ?1",
+        "SELECT scene_id, sensor, acquired_at, data_path, metadata_json, field_id FROM scenes WHERE scene_id = $1",
     )
     .bind(scene_id)
     .fetch_optional(&state.pool)
@@ -3873,7 +3873,7 @@ fn geojson_id_to_string(id: &GeoJsonId) -> Option<String> {
     }
 }
 
-fn decode_field_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<FieldRecord> {
+fn decode_field_record(row: &crate::db::DbRow) -> AppResult<FieldRecord> {
     let boundary_json: String = row.get("boundary_json");
     let boundary = serde_json::from_str::<FieldBoundary>(&boundary_json).map_err(|err| {
         AppError::Anyhow(anyhow::Error::new(err).context("failed to decode field boundary_json"))
@@ -3911,7 +3911,7 @@ fn decode_field_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<FieldRecord> 
     })
 }
 
-fn decode_farm_record(row: &sqlx::sqlite::SqliteRow) -> FarmRecord {
+fn decode_farm_record(row: &crate::db::DbRow) -> FarmRecord {
     FarmRecord {
         farm_id: row.get("farm_id"),
         org_id: row.get("owner"),
@@ -3947,7 +3947,7 @@ fn field_boundary_record_from_field(field: FieldRecord) -> FieldBoundaryRecord {
     }
 }
 
-fn decode_fleet_node_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<FleetNodeRecord> {
+fn decode_fleet_node_record(row: &crate::db::DbRow) -> AppResult<FleetNodeRecord> {
     let capabilities_json: String = row.get("capabilities_json");
     let capabilities = serde_json::from_str::<Vec<String>>(&capabilities_json).map_err(|err| {
         AppError::Anyhow(Error::new(err).context("failed to decode fleet node capabilities_json"))
@@ -3968,7 +3968,7 @@ fn decode_fleet_node_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<FleetNod
     })
 }
 
-fn decode_tractor_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<TractorRecord> {
+fn decode_tractor_record(row: &crate::db::DbRow) -> AppResult<TractorRecord> {
     let capabilities_json: String = row.get("capabilities_json");
     let capabilities = serde_json::from_str::<Vec<String>>(&capabilities_json).map_err(|err| {
         AppError::Anyhow(Error::new(err).context("failed to decode tractor capabilities_json"))
@@ -3992,7 +3992,7 @@ fn decode_tractor_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<TractorReco
 }
 
 fn decode_weather_forecast_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<WeatherForecastRecord> {
     let vars_json: String = row.get("vars_json");
     let vars = serde_json::from_str::<WeatherForecastVariables>(&vars_json).map_err(|err| {
@@ -4008,7 +4008,7 @@ fn decode_weather_forecast_record(
     })
 }
 
-fn decode_fleet_component_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<FleetComponentRecord> {
+fn decode_fleet_component_record(row: &crate::db::DbRow) -> AppResult<FleetComponentRecord> {
     let service_history_json: String = row.get("service_history_json");
     let service_history = serde_json::from_str::<Vec<ServiceHistoryEntry>>(&service_history_json)
         .map_err(|err| {
@@ -4034,7 +4034,7 @@ fn decode_fleet_component_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<Fle
 }
 
 fn decode_component_duty_accrual(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<ComponentDutyAccrualRecord> {
     Ok(ComponentDutyAccrualRecord {
         session_id: row.get("session_id"),
@@ -4048,7 +4048,7 @@ fn decode_component_duty_accrual(
 }
 
 fn decode_fleet_health_indicator_sample(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<FleetHealthIndicatorSample> {
     Ok(FleetHealthIndicatorSample {
         component_id: row.get("component_id"),
@@ -4062,7 +4062,7 @@ fn decode_fleet_health_indicator_sample(
 }
 
 fn decode_time_series_point_response(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<TimeSeriesPointResponse> {
     let value_kind: String = row.get("value_kind");
     let value = match value_kind.as_str() {
@@ -4094,7 +4094,7 @@ fn decode_time_series_point_response(
     })
 }
 
-fn decode_fired_alert_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<FiredAlertRecord> {
+fn decode_fired_alert_record(row: &crate::db::DbRow) -> AppResult<FiredAlertRecord> {
     let evidence_refs = serde_json::from_str::<Vec<String>>(
         &row.get::<String, _>("evidence_refs_json"),
     )
@@ -4126,7 +4126,7 @@ fn decode_fired_alert_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<FiredAl
     })
 }
 
-fn decode_alert_rule_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<AlertRuleRecord> {
+fn decode_alert_rule_record(row: &crate::db::DbRow) -> AppResult<AlertRuleRecord> {
     let channels = serde_json::from_str::<Vec<String>>(&row.get::<String, _>("channels_json"))
         .map_err(|err| {
             AppError::Anyhow(Error::new(err).context("failed to decode alert rule channels_json"))
@@ -4155,7 +4155,7 @@ fn decode_alert_rule_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<AlertRul
 }
 
 fn decode_alert_rule_subscription(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<AlertRuleSubscriptionRecord> {
     let channels = serde_json::from_str::<Vec<String>>(&row.get::<String, _>("channels_json"))
         .map_err(|err| {
@@ -4174,7 +4174,7 @@ fn decode_alert_rule_subscription(
     })
 }
 
-fn decode_lineage_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<LineageRecord> {
+fn decode_lineage_record(row: &crate::db::DbRow) -> AppResult<LineageRecord> {
     let inputs = serde_json::from_str::<Vec<String>>(&row.get::<String, _>("inputs_json"))
         .map_err(|err| {
             AppError::Anyhow(
@@ -4204,7 +4204,7 @@ fn decode_lineage_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<LineageReco
     })
 }
 
-fn decode_audit_entry(row: &sqlx::sqlite::SqliteRow) -> AppResult<AuditEntry> {
+fn decode_audit_entry(row: &crate::db::DbRow) -> AppResult<AuditEntry> {
     let payload = serde_json::from_str::<serde_json::Value>(&row.get::<String, _>("payload_json"))
         .map_err(|err| {
             AppError::Anyhow(
@@ -4239,7 +4239,7 @@ fn decode_audit_entry(row: &sqlx::sqlite::SqliteRow) -> AppResult<AuditEntry> {
 }
 
 fn decode_plugin_registration(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<PluginRegistrationRecord> {
     let capabilities = serde_json::from_str::<Vec<String>>(
         &row.get::<String, _>("capabilities_json"),
@@ -4296,7 +4296,7 @@ fn soil_reading_time_series_metadata(reading: &GeolocatedSoilReading) -> AppResu
 }
 
 fn decode_soil_moisture_reading(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<SoilMoistureReadingRecord> {
     Ok(SoilMoistureReadingRecord {
         reading_id: row.get("reading_id"),
@@ -4312,7 +4312,7 @@ fn decode_soil_moisture_reading(
 }
 
 fn decode_soil_moisture_rejection(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<SoilMoistureRejectionRecord> {
     Ok(SoilMoistureRejectionRecord {
         rejection_id: row.get("rejection_id"),
@@ -4327,7 +4327,7 @@ fn decode_soil_moisture_rejection(
     })
 }
 
-fn decode_drought_index_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<DroughtIndexRecord> {
+fn decode_drought_index_record(row: &crate::db::DbRow) -> AppResult<DroughtIndexRecord> {
     let input_refs = serde_json::from_str::<Vec<String>>(&row.get::<String, _>("input_refs_json"))
         .map_err(|err| {
             AppError::Anyhow(Error::new(err).context("failed to decode drought input_refs_json"))
@@ -4355,7 +4355,7 @@ fn decode_drought_index_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<Droug
 }
 
 fn decode_marketplace_account_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<MarketplaceAccountRecord> {
     let role_refs = serde_json::from_str::<Vec<String>>(&row.get::<String, _>("role_refs_json"))
         .map_err(|err| {
@@ -4376,7 +4376,7 @@ fn decode_marketplace_account_record(
 }
 
 fn decode_marketplace_catalog_item_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<MarketplaceCatalogItemRecord> {
     Ok(MarketplaceCatalogItemRecord {
         item_id: row.get("item_id"),
@@ -4396,7 +4396,7 @@ fn decode_marketplace_catalog_item_record(
 }
 
 fn decode_marketplace_listing_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<MarketplaceListingRecord> {
     Ok(MarketplaceListingRecord {
         listing_id: row.get("listing_id"),
@@ -4417,7 +4417,7 @@ fn decode_marketplace_listing_record(
 }
 
 fn decode_marketplace_inventory_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<MarketplaceInventoryRecord> {
     Ok(MarketplaceInventoryRecord {
         inventory_id: row.get("inventory_id"),
@@ -4430,7 +4430,7 @@ fn decode_marketplace_inventory_record(
 }
 
 fn decode_marketplace_order_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<MarketplaceOrderRecord> {
     Ok(MarketplaceOrderRecord {
         order_id: row.get("order_id"),
@@ -4447,7 +4447,7 @@ fn decode_marketplace_order_record(
 }
 
 fn decode_marketplace_order_audit_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<MarketplaceOrderAuditRecord> {
     let from_status = row
         .get::<Option<String>, _>("from_status")
@@ -4465,7 +4465,7 @@ fn decode_marketplace_order_audit_record(
 }
 
 fn decode_marketplace_fulfillment_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<MarketplaceFulfillmentRecord> {
     Ok(MarketplaceFulfillmentRecord {
         fulfillment_id: row.get("fulfillment_id"),
@@ -4481,7 +4481,7 @@ fn decode_marketplace_fulfillment_record(
 }
 
 fn decode_marketplace_fulfillment_audit_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<MarketplaceFulfillmentAuditRecord> {
     let from_status = row
         .get::<Option<String>, _>("from_status")
@@ -4501,7 +4501,7 @@ fn decode_marketplace_fulfillment_audit_record(
 }
 
 fn decode_marketplace_rating_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<MarketplaceRatingRecord> {
     Ok(MarketplaceRatingRecord {
         rating_id: row.get("rating_id"),
@@ -4516,7 +4516,7 @@ fn decode_marketplace_rating_record(
 }
 
 fn decode_marketplace_demand_forecast_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<MarketplaceDemandForecastRecord> {
     let evidence_refs = serde_json::from_str::<Vec<String>>(
         &row.get::<String, _>("evidence_refs_json"),
@@ -4548,7 +4548,7 @@ fn decode_marketplace_demand_forecast_record(
     })
 }
 
-fn decode_sustainability_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<SustainabilityRecord> {
+fn decode_sustainability_record(row: &crate::db::DbRow) -> AppResult<SustainabilityRecord> {
     Ok(SustainabilityRecord {
         record_id: row.get("record_id"),
         field_id: row.get("field_id"),
@@ -4563,7 +4563,7 @@ fn decode_sustainability_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<Sust
 }
 
 fn decode_carbon_footprint_result(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<CarbonFootprintResult> {
     let inputs =
         serde_json::from_str::<Vec<CarbonFootprintInput>>(&row.get::<String, _>("inputs_json"))
@@ -4605,7 +4605,7 @@ fn decode_carbon_footprint_result(
 }
 
 fn decode_biomass_estimate_result(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<BiomassEstimateResult> {
     let extent =
         serde_json::from_str::<GeoBounds>(&row.get::<String, _>("extent_json")).map_err(|err| {
@@ -4642,7 +4642,7 @@ fn decode_biomass_estimate_result(
 }
 
 fn decode_sustainability_baseline(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<SustainabilityBaselineRecord> {
     let evidence_refs = serde_json::from_str::<Vec<String>>(
         &row.get::<String, _>("evidence_refs_json"),
@@ -4668,7 +4668,7 @@ fn decode_sustainability_baseline(
 }
 
 fn decode_sustainability_comparison(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<SustainabilityComparisonResult> {
     let evidence_refs = serde_json::from_str::<Vec<String>>(
         &row.get::<String, _>("evidence_refs_json"),
@@ -4704,7 +4704,7 @@ fn decode_sustainability_comparison(
 }
 
 fn decode_sustainability_mrv_trail(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<SustainabilityMrvTrail> {
     let input_layer_refs =
         serde_json::from_str::<Vec<String>>(&row.get::<String, _>("input_layer_refs_json"))
@@ -4743,7 +4743,7 @@ fn decode_sustainability_mrv_trail(
 }
 
 fn decode_biodiversity_proxy_result(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<BiodiversityProxyResult> {
     let extent =
         serde_json::from_str::<GeoBounds>(&row.get::<String, _>("extent_json")).map_err(|err| {
@@ -4775,7 +4775,7 @@ fn decode_biodiversity_proxy_result(
 }
 
 fn decode_soil_carbon_proxy_result(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<SoilCarbonProxyResult> {
     let evidence_refs = serde_json::from_str::<Vec<String>>(
         &row.get::<String, _>("evidence_refs_json"),
@@ -4806,7 +4806,7 @@ fn decode_soil_carbon_proxy_result(
 }
 
 fn decode_sustainability_kpi_result(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<SustainabilityKpiTrackingResult> {
     let evidence_refs = serde_json::from_str::<Vec<String>>(
         &row.get::<String, _>("evidence_refs_json"),
@@ -4837,7 +4837,7 @@ fn decode_sustainability_kpi_result(
 }
 
 fn decode_sustainability_certification_pack(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<SustainabilityCertificationEvidencePack> {
     let claimed_output_refs =
         serde_json::from_str::<Vec<String>>(&row.get::<String, _>("claimed_output_refs_json"))
@@ -4894,7 +4894,7 @@ fn decode_sustainability_certification_pack(
     })
 }
 
-fn decode_content_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<ContentRecord> {
+fn decode_content_record(row: &crate::db::DbRow) -> AppResult<ContentRecord> {
     Ok(ContentRecord {
         content_id: row.get("content_id"),
         content_type: parse_content_type(&row.get::<String, _>("content_type"))
@@ -4908,7 +4908,7 @@ fn decode_content_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<ContentReco
     })
 }
 
-fn decode_content_version_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<ContentVersionRecord> {
+fn decode_content_version_record(row: &crate::db::DbRow) -> AppResult<ContentVersionRecord> {
     Ok(ContentVersionRecord {
         version_id: row.get("version_id"),
         content_id: row.get("content_id"),
@@ -4918,7 +4918,7 @@ fn decode_content_version_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<Con
 }
 
 fn decode_success_story_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<ContentSuccessStoryRecord> {
     let metrics = serde_json::from_str::<Vec<shared::schemas::ContentSuccessMetric>>(
         &row.get::<String, _>("metrics_json"),
@@ -4937,7 +4937,7 @@ fn decode_success_story_record(
 }
 
 fn decode_community_contribution_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<ContentCommunityContributionRecord> {
     Ok(ContentCommunityContributionRecord {
         contribution_id: row.get("contribution_id"),
@@ -4955,7 +4955,7 @@ fn decode_community_contribution_record(
 }
 
 fn decode_content_locale_variant_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<ContentLocaleVariantRecord> {
     Ok(ContentLocaleVariantRecord {
         content_id: row.get("content_id"),
@@ -4969,7 +4969,7 @@ fn decode_content_locale_variant_record(
 }
 
 fn decode_content_engagement_event_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<ContentEngagementEventRecord> {
     Ok(ContentEngagementEventRecord {
         event_id: row.get("event_id"),
@@ -4984,7 +4984,7 @@ fn decode_content_engagement_event_record(
 }
 
 fn decode_collaboration_channel(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<CollaborationChannelRecord> {
     let member_account_ids =
         serde_json::from_str::<Vec<String>>(&row.get::<String, _>("member_account_ids_json"))
@@ -5004,7 +5004,7 @@ fn decode_collaboration_channel(
 }
 
 fn decode_collaboration_message(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<CollaborationMessageRecord> {
     Ok(CollaborationMessageRecord {
         message_id: row.get("message_id"),
@@ -5015,7 +5015,7 @@ fn decode_collaboration_message(
     })
 }
 
-fn decode_soil_iot_device(row: &sqlx::sqlite::SqliteRow) -> AppResult<SoilDeviceRecord> {
+fn decode_soil_iot_device(row: &crate::db::DbRow) -> AppResult<SoilDeviceRecord> {
     Ok(SoilDeviceRecord {
         device_id: row.get("device_id"),
         org_id: row.get("org_id"),
@@ -5035,7 +5035,7 @@ fn decode_soil_iot_device(row: &sqlx::sqlite::SqliteRow) -> AppResult<SoilDevice
 }
 
 fn decode_soil_iot_config_push(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<SoilDeviceConfigPushRecord> {
     Ok(SoilDeviceConfigPushRecord {
         push_id: row.get("push_id"),
@@ -5049,7 +5049,7 @@ fn decode_soil_iot_config_push(
 }
 
 fn decode_fleet_component_event(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<FleetComponentEventRecord> {
     Ok(FleetComponentEventRecord {
         component_id: row.get("component_id"),
@@ -5061,7 +5061,7 @@ fn decode_fleet_component_event(
     })
 }
 
-fn decode_orthomosaic_frame_set_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<FrameSetRecord> {
+fn decode_orthomosaic_frame_set_record(row: &crate::db::DbRow) -> AppResult<FrameSetRecord> {
     let frames_json: String = row.get("frames_json");
     let frames = serde_json::from_str::<Vec<FramePoseRecord>>(&frames_json).map_err(|err| {
         AppError::Anyhow(
@@ -5081,7 +5081,7 @@ fn decode_orthomosaic_frame_set_record(row: &sqlx::sqlite::SqliteRow) -> AppResu
 }
 
 fn decode_orthomosaic_reconstruction_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<ReconstructionJobRecord> {
     let params_json: String = row.get("params_json");
     let params = serde_json::from_str::<serde_json::Value>(&params_json).map_err(|err| {
@@ -5101,7 +5101,7 @@ fn decode_orthomosaic_reconstruction_record(
     })
 }
 
-fn decode_crop_model_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<ModelVersionRecord> {
+fn decode_crop_model_record(row: &crate::db::DbRow) -> AppResult<ModelVersionRecord> {
     let metrics_json: String = row.get("metrics_json");
     let metrics = serde_json::from_str::<serde_json::Value>(&metrics_json).map_err(|err| {
         AppError::Anyhow(Error::new(err).context("failed to decode crop model metrics_json"))
@@ -5118,7 +5118,7 @@ fn decode_crop_model_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<ModelVer
     })
 }
 
-fn decode_compliance_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<ComplianceRecord> {
+fn decode_compliance_record(row: &crate::db::DbRow) -> AppResult<ComplianceRecord> {
     let version: i64 = row.get("version");
     let prior_version: Option<i64> = row.get("prior_version");
 
@@ -5139,7 +5139,7 @@ fn decode_compliance_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<Complian
 }
 
 fn decode_compliance_payload(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<Option<ComplianceRecordPayload>> {
     let payload_json: Option<String> = row.get("payload_json");
     payload_json
@@ -5162,7 +5162,7 @@ fn encode_compliance_payload(record: &ComplianceRecord) -> AppResult<Option<Stri
         .map_err(|err| AppError::Anyhow(Error::new(err)))
 }
 
-fn decode_airspace_zone(row: &sqlx::sqlite::SqliteRow) -> AppResult<AirspaceZoneRecord> {
+fn decode_airspace_zone(row: &crate::db::DbRow) -> AppResult<AirspaceZoneRecord> {
     let geometry_json: String = row.get("geometry_json");
     let coordinates =
         serde_json::from_str::<Vec<AirspaceCoordinate>>(&geometry_json).map_err(|err| {
@@ -5189,7 +5189,7 @@ fn decode_airspace_zone(row: &sqlx::sqlite::SqliteRow) -> AppResult<AirspaceZone
     })
 }
 
-fn decode_annotation_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<AnnotationRecord> {
+fn decode_annotation_record(row: &crate::db::DbRow) -> AppResult<AnnotationRecord> {
     let geometry_json: String = row.get("geometry_json");
     let geometry = serde_json::from_str::<AnnotationGeometry>(&geometry_json).map_err(|err| {
         AppError::Anyhow(anyhow::Error::new(err).context("failed to decode annotation geometry"))
@@ -5213,7 +5213,7 @@ fn decode_annotation_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<Annotati
 
 async fn decode_recommendation_record(
     state: &AppState,
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<RecommendationRecord> {
     let recommendation_id: String = row.get("recommendation_id");
     let annotation_ids = load_recommendation_annotation_ids(state, &recommendation_id).await?;
@@ -5250,7 +5250,7 @@ async fn decode_recommendation_record(
     })
 }
 
-fn decode_report_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<ReportRecord> {
+fn decode_report_record(row: &crate::db::DbRow) -> AppResult<ReportRecord> {
     let scene_id: String = row.get("scene_id");
     let report_id: String = row.get("report_id");
     let artifact_path: String = row.get("path");
@@ -5274,7 +5274,7 @@ fn decode_report_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<ReportRecord
     })
 }
 
-fn decode_report_share_record(row: &sqlx::sqlite::SqliteRow) -> ReportShareRecord {
+fn decode_report_share_record(row: &crate::db::DbRow) -> ReportShareRecord {
     ReportShareRecord {
         share_token: row.get("share_token"),
         report_id: row.get("share_report_id"),
@@ -5285,7 +5285,7 @@ fn decode_report_share_record(row: &sqlx::sqlite::SqliteRow) -> ReportShareRecor
     }
 }
 
-fn decode_shared_report_record(row: &sqlx::sqlite::SqliteRow) -> AppResult<SharedReportRecord> {
+fn decode_shared_report_record(row: &crate::db::DbRow) -> AppResult<SharedReportRecord> {
     Ok(SharedReportRecord {
         share: decode_report_share_record(row),
         report: decode_report_record(row)?,
@@ -5298,7 +5298,7 @@ async fn load_field(state: &AppState, field_id: &str) -> AppResult<Option<FieldR
         SELECT field_id, farm_id, owner, name, crop, season, notes, boundary_json, status,
                created_at, COALESCE(NULLIF(updated_at, ''), created_at) AS updated_at
         FROM fields
-        WHERE field_id = ?1
+        WHERE field_id = $1
         "#,
     )
     .bind(field_id)
@@ -5338,7 +5338,7 @@ async fn load_farm(state: &AppState, farm_id: &str) -> AppResult<Option<FarmReco
         SELECT farm_id, owner, name, notes, status, created_at,
                COALESCE(NULLIF(updated_at, ''), created_at) AS updated_at
         FROM farms
-        WHERE farm_id = ?1
+        WHERE farm_id = $1
         "#,
     )
     .bind(farm_id)
@@ -5354,7 +5354,7 @@ async fn load_fleet_node(state: &AppState, node_id: &str) -> AppResult<Option<Fl
         r#"
         SELECT node_id, hardware_id, kind, capabilities_json, owner_org_id, runtime_mode, enrolled_at, status
         FROM fleet_nodes
-        WHERE node_id = ?1
+        WHERE node_id = $1
         "#,
     )
     .bind(node_id)
@@ -5373,7 +5373,7 @@ async fn load_fleet_node_by_hardware_id(
         r#"
         SELECT node_id, hardware_id, kind, capabilities_json, owner_org_id, runtime_mode, enrolled_at, status
         FROM fleet_nodes
-        WHERE hardware_id = ?1
+        WHERE hardware_id = $1
         "#,
     )
     .bind(hardware_id)
@@ -5390,7 +5390,7 @@ async fn load_tractor(state: &AppState, tractor_id: &str) -> AppResult<Option<Tr
         SELECT tractor_id, org_id, field_id, capabilities_json, implement_ref_json, status,
                registered_at, updated_at
         FROM tractor_vehicles
-        WHERE tractor_id = ?1
+        WHERE tractor_id = $1
         "#,
     )
     .bind(tractor_id)
@@ -5412,7 +5412,7 @@ async fn insert_tractor_record(state: &AppState, record: &TractorRecord) -> AppR
             tractor_id, org_id, field_id, capabilities_json, implement_ref_json, status,
             registered_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&record.tractor_id)
@@ -5459,7 +5459,7 @@ async fn insert_tractor_command_audit(
             audit_id, command_id, tractor_id, org_id, field_id, command_type, requested_by,
             decision, reason_code, at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(&audit.audit_id)
@@ -5483,7 +5483,7 @@ async fn insert_tractor_command_audit(
 }
 
 async fn insert_weather_forecast_record(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut crate::db::DbConnection,
     field_id: &str,
     record: &WeatherForecastRecord,
     latitude: f64,
@@ -5494,12 +5494,21 @@ async fn insert_weather_forecast_record(
         serde_json::to_string(&record.vars).map_err(|err| AppError::Anyhow(err.into()))?;
     sqlx::query(
         r#"
-        INSERT OR REPLACE INTO weather_forecasts (
+        INSERT INTO weather_forecasts (
             forecast_id, field_id, field_ref, valid_time, vars_json, source, fetched_at,
             latitude, longitude, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ON CONFLICT (forecast_id) DO UPDATE SET
+            field_id=excluded.field_id,
+            field_ref=excluded.field_ref,
+            valid_time=excluded.valid_time,
+            vars_json=excluded.vars_json,
+            source=excluded.source,
+            fetched_at=excluded.fetched_at,
+            latitude=excluded.latitude,
+            longitude=excluded.longitude,
+            created_at=excluded.created_at"#,
     )
     .bind(&record.forecast_id)
     .bind(field_id)
@@ -5519,7 +5528,7 @@ async fn insert_weather_forecast_record(
 }
 
 async fn insert_weather_time_series_points(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut crate::db::DbConnection,
     field_id: &str,
     record: &WeatherForecastRecord,
     created_at: String,
@@ -5572,7 +5581,7 @@ async fn insert_weather_fetch_failure(
         INSERT INTO weather_fetch_failures (
             failure_id, field_id, field_ref, source, fetched_at, reason, latitude, longitude, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&failure.failure_id)
@@ -5615,7 +5624,7 @@ async fn insert_fleet_component(state: &AppState, record: &FleetComponentRecord)
             component_id, component_type, serial, airframe_id, installed_at, removed_at,
             service_history_json, flight_hours, cycles, duty_score, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(&record.component_id)
@@ -5646,7 +5655,7 @@ async fn upsert_fleet_component(state: &AppState, record: &FleetComponentRecord)
             component_id, component_type, serial, airframe_id, installed_at, removed_at,
             service_history_json, flight_hours, cycles, duty_score, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT(component_id) DO UPDATE SET
             component_type = excluded.component_type,
             serial = excluded.serial,
@@ -5686,8 +5695,8 @@ async fn update_fleet_component_install(
     sqlx::query(
         r#"
         UPDATE fleet_components
-        SET airframe_id = ?1, installed_at = ?2, removed_at = ?3, updated_at = ?4
-        WHERE component_id = ?5
+        SET airframe_id = $1, installed_at = $2, removed_at = $3, updated_at = $4
+        WHERE component_id = $5
         "#,
     )
     .bind(&record.airframe_id)
@@ -5709,8 +5718,8 @@ async fn update_fleet_component_duty_totals(
     sqlx::query(
         r#"
         UPDATE fleet_components
-        SET flight_hours = ?1, cycles = ?2, duty_score = ?3, updated_at = ?4
-        WHERE component_id = ?5
+        SET flight_hours = $1, cycles = $2, duty_score = $3, updated_at = $4
+        WHERE component_id = $5
         "#,
     )
     .bind(record.flight_hours)
@@ -5731,11 +5740,10 @@ async fn insert_component_duty_accrual(
 ) -> AppResult<bool> {
     let result = sqlx::query(
         r#"
-        INSERT OR IGNORE INTO fleet_component_duty_accruals (
+        INSERT INTO fleet_component_duty_accruals (
             session_id, component_id, airframe_id, flight_hours, cycles, duty_score, accrued_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING"#,
     )
     .bind(&accrual.session_id)
     .bind(&accrual.component_id)
@@ -5758,11 +5766,10 @@ async fn insert_fleet_health_indicator_sample(
 ) -> AppResult<()> {
     sqlx::query(
         r#"
-        INSERT OR IGNORE INTO fleet_health_indicator_samples (
+        INSERT INTO fleet_health_indicator_samples (
             component_id, airframe_id, indicator, value, ts, source_ref, freshness, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING"#,
     )
     .bind(&sample.component_id)
     .bind(airframe_id)
@@ -5796,7 +5803,7 @@ async fn insert_time_series_point_record(
 }
 
 async fn insert_series_point(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut crate::db::DbConnection,
     point: &SeriesPoint,
     metadata_json: Option<String>,
 ) -> AppResult<()> {
@@ -5811,11 +5818,10 @@ async fn insert_series_point(
 
     sqlx::query(
         r#"
-        INSERT OR IGNORE INTO time_series_points (
+        INSERT INTO time_series_points (
             entity_ref, metric, t, value_kind, scalar_value, source_ref, created_at, metadata_json
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING"#,
     )
     .bind(&point.entity_ref)
     .bind(&point.metric)
@@ -5844,7 +5850,7 @@ async fn insert_fired_alert_record(state: &AppState, record: &FiredAlertRecord) 
             alert_id, matched_rule_id, source_event_ref, source_domain, event_type, subject_ref,
             field_id, evidence_refs_json, severity, channels_json, fired_at, explanation, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         "#,
     )
     .bind(&record.alert_id)
@@ -5890,7 +5896,7 @@ async fn insert_plugin_registration(
             plugin_id, name, version, kind, host_api_version, capabilities_json, entrypoint,
             status, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
         "#,
     )
     .bind(&record.plugin_id)
@@ -5923,8 +5929,8 @@ async fn update_plugin_registration_status(
     sqlx::query(
         r#"
         UPDATE plugin_registrations
-        SET status = ?2, updated_at = ?3
-        WHERE plugin_id = ?1
+        SET status = $2, updated_at = $3
+        WHERE plugin_id = $1
         "#,
     )
     .bind(&record.plugin_id)
@@ -5946,7 +5952,7 @@ async fn insert_plugin_lifecycle_audit(
         INSERT INTO plugin_lifecycle_audits (
             audit_id, plugin_id, previous_status, new_status, actor_id, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(&audit.audit_id)
@@ -6005,7 +6011,7 @@ async fn insert_provenance_audit_entry(state: &AppState, entry: &AuditEntry) -> 
             entry_hash, seq, prev_hash, payload_hash, actor_id, actor_kind, ts, action_ref,
             action_kind, artifact_ref, payload_json, occurred_at, outcome, refusal_reason
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         "#,
     )
     .bind(&entry.entry_hash)
@@ -6039,7 +6045,7 @@ async fn insert_alert_rule_record(state: &AppState, record: &AlertRuleRecord) ->
             rule_id, version, event_type, subject_ref, severity, channels_json, status,
             created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&record.rule_id)
@@ -6064,7 +6070,7 @@ async fn insert_alert_rule_audit(state: &AppState, audit: &AlertRuleAuditRecord)
         INSERT INTO alert_rule_audits (
             audit_id, rule_id, version, previous_status, new_status, actor_id, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&audit.audit_id)
@@ -6093,7 +6099,7 @@ async fn insert_alert_rule_subscription(
         INSERT INTO alert_rule_subscriptions (
             subscription_id, rule_id, recipient_id, recipient_role, channels_json, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(&subscription.subscription_id)
@@ -6120,11 +6126,10 @@ async fn insert_fleet_health_telemetry_gap(
     })?;
     sqlx::query(
         r#"
-        INSERT OR IGNORE INTO fleet_health_telemetry_gaps (
+        INSERT INTO fleet_health_telemetry_gaps (
             component_id, airframe_id, started_at, ended_at, reason, source_ref, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING"#,
     )
     .bind(&gap.component_id)
     .bind(airframe_id)
@@ -6147,7 +6152,7 @@ async fn insert_soil_iot_device(state: &AppState, record: &SoilDeviceRecord) -> 
             device_id, org_id, field_id, zone_id, sensor_type, latitude, longitude, crs,
             calibration_profile_ref, status, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(&record.device_id)
@@ -6178,7 +6183,7 @@ async fn insert_soil_iot_config_push(
         INSERT INTO soil_iot_config_pushes (
             push_id, device_id, config_version, pushed_at, push_status, failure_reason, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&record.push_id)
@@ -6202,8 +6207,8 @@ async fn update_soil_iot_config_push(
     sqlx::query(
         r#"
         UPDATE soil_iot_config_pushes
-        SET push_status = ?2, failure_reason = ?3, updated_at = ?4
-        WHERE push_id = ?1
+        SET push_status = $2, failure_reason = $3, updated_at = $4
+        WHERE push_id = $1
         "#,
     )
     .bind(&record.push_id)
@@ -6223,11 +6228,18 @@ async fn insert_soil_moisture_reading(
 ) -> AppResult<()> {
     sqlx::query(
         r#"
-        INSERT OR REPLACE INTO water_moisture_readings (
+        INSERT INTO water_moisture_readings (
             reading_id, field_id, zone_ref, value, source, captured_at, qa_flag, ingested_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (reading_id) DO UPDATE SET
+            field_id=excluded.field_id,
+            zone_ref=excluded.zone_ref,
+            value=excluded.value,
+            source=excluded.source,
+            captured_at=excluded.captured_at,
+            qa_flag=excluded.qa_flag,
+            ingested_at=excluded.ingested_at"#,
     )
     .bind(&record.reading_id)
     .bind(&record.field_id)
@@ -6253,7 +6265,7 @@ async fn insert_soil_moisture_rejection(
         INSERT INTO water_moisture_reading_rejections (
             rejection_id, reading_id, field_id, zone_ref, source, captured_at, reason, rejected_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&rejection.rejection_id)
@@ -6308,12 +6320,22 @@ async fn insert_drought_index_record(
         serde_json::to_string(&record.input_refs).map_err(|err| AppError::Anyhow(err.into()))?;
     sqlx::query(
         r#"
-        INSERT OR REPLACE INTO drought_indices (
+        INSERT INTO drought_indices (
             index_id, field_or_region_ref, index_type, value, period_start, period_end,
             accumulation_days, input_refs_json, method, computed_at, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (index_id) DO UPDATE SET
+            field_or_region_ref=excluded.field_or_region_ref,
+            index_type=excluded.index_type,
+            value=excluded.value,
+            period_start=excluded.period_start,
+            period_end=excluded.period_end,
+            accumulation_days=excluded.accumulation_days,
+            input_refs_json=excluded.input_refs_json,
+            method=excluded.method,
+            computed_at=excluded.computed_at,
+            created_at=excluded.created_at"#,
     )
     .bind(&record.index_id)
     .bind(&record.field_or_region_ref)
@@ -6373,7 +6395,7 @@ async fn insert_marketplace_account_record(
         INSERT INTO marketplace_accounts (
             account_id, org_id, party_type, role_refs_json, status, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&record.account_id)
@@ -6397,8 +6419,8 @@ async fn update_marketplace_account_record(
     sqlx::query(
         r#"
         UPDATE marketplace_accounts
-        SET status = ?2, updated_at = ?3
-        WHERE account_id = ?1
+        SET status = $2, updated_at = $3
+        WHERE account_id = $1
         "#,
     )
     .bind(&record.account_id)
@@ -6420,7 +6442,7 @@ async fn insert_marketplace_catalog_item_record(
         INSERT INTO marketplace_catalog_items (
             item_id, org_id, kind, category, name, unit_of_measure, owner_account_id, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&record.item_id)
@@ -6446,7 +6468,7 @@ async fn load_marketplace_account(
         r#"
         SELECT account_id, org_id, party_type, role_refs_json, status, created_at, updated_at
         FROM marketplace_accounts
-        WHERE account_id = ?1
+        WHERE account_id = $1
         "#,
     )
     .bind(account_id)
@@ -6466,7 +6488,7 @@ async fn load_marketplace_catalog_item(
         r#"
         SELECT item_id, org_id, kind, category, name, unit_of_measure, owner_account_id, created_at
         FROM marketplace_catalog_items
-        WHERE item_id = ?1
+        WHERE item_id = $1
         "#,
     )
     .bind(item_id)
@@ -6488,7 +6510,7 @@ async fn insert_marketplace_listing_record(
             listing_id, item_id, org_id, price, currency, available_qty,
             window_from, window_to, status, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(&record.listing_id)
@@ -6516,8 +6538,8 @@ async fn update_marketplace_listing_record(
     sqlx::query(
         r#"
         UPDATE marketplace_listings
-        SET status = ?2, updated_at = ?3
-        WHERE listing_id = ?1
+        SET status = $2, updated_at = $3
+        WHERE listing_id = $1
         "#,
     )
     .bind(&record.listing_id)
@@ -6539,7 +6561,7 @@ async fn load_marketplace_listing(
         SELECT listing_id, item_id, org_id, price, currency, available_qty,
                window_from, window_to, status, created_at, updated_at
         FROM marketplace_listings
-        WHERE listing_id = ?1
+        WHERE listing_id = $1
         "#,
     )
     .bind(listing_id)
@@ -6560,7 +6582,7 @@ async fn upsert_marketplace_inventory_record(
         INSERT INTO marketplace_inventory (
             inventory_id, item_id, org_id, on_hand, reserved, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT(inventory_id) DO UPDATE SET
             item_id = excluded.item_id,
             org_id = excluded.org_id,
@@ -6590,7 +6612,7 @@ async fn load_marketplace_inventory(
         r#"
         SELECT inventory_id, item_id, org_id, on_hand, reserved, updated_at
         FROM marketplace_inventory
-        WHERE inventory_id = ?1
+        WHERE inventory_id = $1
         "#,
     )
     .bind(inventory_id)
@@ -6611,7 +6633,7 @@ async fn load_marketplace_inventory_by_item(
         r#"
         SELECT inventory_id, item_id, org_id, on_hand, reserved, updated_at
         FROM marketplace_inventory
-        WHERE item_id = ?1 AND org_id = ?2
+        WHERE item_id = $1 AND org_id = $2
         ORDER BY inventory_id ASC
         LIMIT 1
         "#,
@@ -6635,10 +6657,10 @@ async fn update_marketplace_inventory_reserve(
     let result = sqlx::query(
         r#"
         UPDATE marketplace_inventory
-        SET reserved = reserved + ?3, updated_at = ?4
-        WHERE inventory_id = ?1
-          AND org_id = ?2
-          AND reserved + ?3 <= on_hand
+        SET reserved = reserved + $3, updated_at = $4
+        WHERE inventory_id = $1
+          AND org_id = $2
+          AND reserved + $3 <= on_hand
         "#,
     )
     .bind(inventory_id)
@@ -6665,10 +6687,10 @@ async fn update_marketplace_inventory_fulfill(
     let result = sqlx::query(
         r#"
         UPDATE marketplace_inventory
-        SET on_hand = on_hand - ?3, reserved = reserved - ?3, updated_at = ?4
-        WHERE inventory_id = ?1
-          AND org_id = ?2
-          AND reserved >= ?3
+        SET on_hand = on_hand - $3, reserved = reserved - $3, updated_at = $4
+        WHERE inventory_id = $1
+          AND org_id = $2
+          AND reserved >= $3
         "#,
     )
     .bind(inventory_id)
@@ -6695,10 +6717,10 @@ async fn update_marketplace_inventory_release(
     let result = sqlx::query(
         r#"
         UPDATE marketplace_inventory
-        SET reserved = reserved - ?3, updated_at = ?4
-        WHERE inventory_id = ?1
-          AND org_id = ?2
-          AND reserved >= ?3
+        SET reserved = reserved - $3, updated_at = $4
+        WHERE inventory_id = $1
+          AND org_id = $2
+          AND reserved >= $3
         "#,
     )
     .bind(inventory_id)
@@ -6726,7 +6748,7 @@ async fn insert_marketplace_order_record(
             order_id, org_id, listing_ref, buyer_account_id, qty, line_total,
             status, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&record.order_id)
@@ -6752,8 +6774,8 @@ async fn update_marketplace_order_record(
     sqlx::query(
         r#"
         UPDATE marketplace_orders
-        SET status = ?2, updated_at = ?3
-        WHERE order_id = ?1
+        SET status = $2, updated_at = $3
+        WHERE order_id = $1
         "#,
     )
     .bind(&record.order_id)
@@ -6775,7 +6797,7 @@ async fn load_marketplace_order(
         SELECT order_id, org_id, listing_ref, buyer_account_id, qty, line_total,
                status, created_at, updated_at
         FROM marketplace_orders
-        WHERE order_id = ?1
+        WHERE order_id = $1
         "#,
     )
     .bind(order_id)
@@ -6796,7 +6818,7 @@ async fn insert_marketplace_order_audit_record(
         INSERT INTO marketplace_order_audits (
             audit_id, order_id, from_status, to_status, actor_id, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(&record.audit_id)
@@ -6822,7 +6844,7 @@ async fn insert_marketplace_fulfillment_record(
             fulfillment_id, order_ref, org_id, carrier_ref, tracking_ref,
             status, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&record.fulfillment_id)
@@ -6847,8 +6869,8 @@ async fn update_marketplace_fulfillment_record(
     sqlx::query(
         r#"
         UPDATE marketplace_fulfillments
-        SET status = ?2, updated_at = ?3
-        WHERE fulfillment_id = ?1
+        SET status = $2, updated_at = $3
+        WHERE fulfillment_id = $1
         "#,
     )
     .bind(&record.fulfillment_id)
@@ -6870,7 +6892,7 @@ async fn load_marketplace_fulfillment(
         SELECT fulfillment_id, order_ref, org_id, carrier_ref, tracking_ref,
                status, created_at, updated_at
         FROM marketplace_fulfillments
-        WHERE fulfillment_id = ?1
+        WHERE fulfillment_id = $1
         "#,
     )
     .bind(fulfillment_id)
@@ -6891,7 +6913,7 @@ async fn insert_marketplace_fulfillment_audit_record(
         INSERT INTO marketplace_fulfillment_audits (
             audit_id, fulfillment_id, from_status, to_status, actor_id, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(&record.audit_id)
@@ -6930,7 +6952,7 @@ async fn insert_marketplace_rating_record(
             rating_id, order_ref, rater_account_id, ratee_account_id,
             score, comment, org_scope, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&record.rating_id)
@@ -6966,7 +6988,7 @@ async fn load_marketplace_ratings_for_order(
         SELECT rating_id, order_ref, rater_account_id, ratee_account_id,
                score, comment, org_scope, created_at
         FROM marketplace_ratings
-        WHERE order_ref = ?1
+        WHERE order_ref = $1
         ORDER BY created_at ASC, rating_id ASC
         "#,
     )
@@ -6990,7 +7012,7 @@ async fn load_marketplace_ratings_for_ratee(
         SELECT rating_id, order_ref, rater_account_id, ratee_account_id,
                score, comment, org_scope, created_at
         FROM marketplace_ratings
-        WHERE ratee_account_id = ?1 AND org_scope = ?2
+        WHERE ratee_account_id = $1 AND org_scope = $2
         ORDER BY created_at ASC, rating_id ASC
         "#,
     )
@@ -7013,7 +7035,7 @@ async fn load_marketplace_demand_evidence_refs(
         r#"
         SELECT product_id, scene_id, kind
         FROM products
-        WHERE field_id = ?1
+        WHERE field_id = $1
           AND kind IN ('yield', 'yield_map', 'health', 'ndvi', 'biomass')
         ORDER BY scene_id ASC, kind ASC, COALESCE(product_id, '') ASC
         "#,
@@ -7050,7 +7072,7 @@ async fn insert_marketplace_demand_forecast_record(
             evidence_refs_json, status, uncertainty_low, uncertainty_high,
             method, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(&record.forecast_id)
@@ -7082,7 +7104,7 @@ async fn load_marketplace_demand_forecast(
                evidence_refs_json, status, uncertainty_low, uncertainty_high,
                method, created_at
         FROM marketplace_demand_forecasts
-        WHERE forecast_id = ?1
+        WHERE forecast_id = $1
         "#,
     )
     .bind(forecast_id)
@@ -7105,9 +7127,9 @@ async fn load_marketplace_orders_for_org_period(
         SELECT order_id, org_id, listing_ref, buyer_account_id, qty, line_total,
                status, created_at, updated_at
         FROM marketplace_orders
-        WHERE org_id = ?1
-          AND created_at >= ?2
-          AND created_at <= ?3
+        WHERE org_id = $1
+          AND created_at >= $2
+          AND created_at <= $3
         ORDER BY created_at ASC, order_id ASC
         "#,
     )
@@ -7132,7 +7154,7 @@ async fn load_marketplace_listings_for_org(
         SELECT listing_id, item_id, org_id, price, currency, available_qty,
                window_from, window_to, status, created_at, updated_at
         FROM marketplace_listings
-        WHERE org_id = ?1
+        WHERE org_id = $1
         ORDER BY created_at ASC, listing_id ASC
         "#,
     )
@@ -7154,7 +7176,7 @@ async fn load_marketplace_inventory_for_org(
         r#"
         SELECT inventory_id, item_id, org_id, on_hand, reserved, updated_at
         FROM marketplace_inventory
-        WHERE org_id = ?1
+        WHERE org_id = $1
         ORDER BY item_id ASC, inventory_id ASC
         "#,
     )
@@ -7172,8 +7194,8 @@ async fn marketplace_org_exists(state: &AppState, org_id: &str) -> AppResult<boo
     let exists: i64 = sqlx::query_scalar(
         r#"
         SELECT CASE
-            WHEN EXISTS(SELECT 1 FROM farms WHERE owner = ?1)
-              OR EXISTS(SELECT 1 FROM fields WHERE owner = ?1)
+            WHEN EXISTS(SELECT 1 FROM farms WHERE owner = $1)
+              OR EXISTS(SELECT 1 FROM fields WHERE owner = $1)
             THEN 1 ELSE 0
         END
         "#,
@@ -7196,7 +7218,7 @@ async fn insert_sustainability_record(
             record_id, field_id, season_id, operation_id, metric_type, method_version,
             created_at, audit_id
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&record.record_id)
@@ -7223,7 +7245,7 @@ async fn load_sustainability_record(
         SELECT record_id, field_id, season_id, operation_id, metric_type, method_version,
                created_at, audit_id
         FROM sustainability_records
-        WHERE record_id = ?1
+        WHERE record_id = $1
         "#,
     )
     .bind(record_id)
@@ -7252,7 +7274,7 @@ async fn insert_carbon_footprint_result(
             factor_set_version, factors_json, evidence_refs_json, status, result_hash,
             computed_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(&result.footprint_id)
@@ -7283,7 +7305,7 @@ async fn load_carbon_footprint_result(
                factor_set_version, factors_json, evidence_refs_json, status, result_hash,
                computed_at
         FROM carbon_footprints
-        WHERE footprint_id = ?1
+        WHERE footprint_id = $1
         "#,
     )
     .bind(footprint_id)
@@ -7311,7 +7333,7 @@ async fn insert_biomass_estimate_result(
             estimate_id, record_id, biomass_value, area, crs, extent_json,
             resolution_json, source_layer_refs_json, method_version, result_hash, computed_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(&result.estimate_id)
@@ -7341,7 +7363,7 @@ async fn load_biomass_estimate_result(
         SELECT estimate_id, record_id, biomass_value, area, crs, extent_json,
                resolution_json, source_layer_refs_json, method_version, result_hash, computed_at
         FROM biomass_estimates
-        WHERE estimate_id = ?1
+        WHERE estimate_id = $1
         "#,
     )
     .bind(estimate_id)
@@ -7365,7 +7387,7 @@ async fn insert_sustainability_baseline(
             baseline_id, field_id, season_id, metric_type, metric_value, source_record_id,
             method_version, evidence_refs_json, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&baseline.baseline_id)
@@ -7395,9 +7417,9 @@ async fn load_sustainability_baseline_for_metric(
         SELECT baseline_id, field_id, season_id, metric_type, metric_value, source_record_id,
                method_version, evidence_refs_json, created_at
         FROM sustainability_baselines
-        WHERE field_id = ?1
-          AND season_id = ?2
-          AND metric_type = ?3
+        WHERE field_id = $1
+          AND season_id = $2
+          AND metric_type = $3
         ORDER BY created_at DESC, baseline_id DESC
         LIMIT 1
         "#,
@@ -7427,7 +7449,7 @@ async fn insert_sustainability_comparison(
             current_source_record_id, evidence_refs_json, method_version, result_hash,
             compared_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
         "#,
     )
     .bind(&comparison.comparison_id)
@@ -7464,7 +7486,7 @@ async fn load_sustainability_comparison(
                current_source_record_id, evidence_refs_json, method_version, result_hash,
                compared_at
         FROM sustainability_comparisons
-        WHERE comparison_id = ?1
+        WHERE comparison_id = $1
         "#,
     )
     .bind(comparison_id)
@@ -7483,21 +7505,21 @@ async fn validate_sustainability_mrv_output_ref(
 ) -> AppResult<()> {
     let exists: i64 = match output_kind {
         SustainabilityMrvOutputKind::CarbonFootprint => {
-            sqlx::query_scalar("SELECT COUNT(*) FROM carbon_footprints WHERE footprint_id = ?1")
+            sqlx::query_scalar("SELECT COUNT(*) FROM carbon_footprints WHERE footprint_id = $1")
                 .bind(output_ref)
                 .fetch_one(&state.pool)
                 .await
                 .map_err(Error::from)?
         }
         SustainabilityMrvOutputKind::BiomassEstimate => {
-            sqlx::query_scalar("SELECT COUNT(*) FROM biomass_estimates WHERE estimate_id = ?1")
+            sqlx::query_scalar("SELECT COUNT(*) FROM biomass_estimates WHERE estimate_id = $1")
                 .bind(output_ref)
                 .fetch_one(&state.pool)
                 .await
                 .map_err(Error::from)?
         }
         SustainabilityMrvOutputKind::SustainabilityKpi => {
-            sqlx::query_scalar("SELECT COUNT(*) FROM sustainability_kpis WHERE kpi_id = ?1")
+            sqlx::query_scalar("SELECT COUNT(*) FROM sustainability_kpis WHERE kpi_id = $1")
                 .bind(output_ref)
                 .fetch_one(&state.pool)
                 .await
@@ -7530,7 +7552,7 @@ async fn insert_sustainability_mrv_trail(
             crs, extent_json, parameters_json, audit_id, result_hash, rederived_result_hash,
             certification_ready, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         "#,
     )
     .bind(&trail.trail_id)
@@ -7568,7 +7590,7 @@ async fn load_sustainability_mrv_trail(
                method_version, crs, extent_json, parameters_json, audit_id, result_hash,
                rederived_result_hash, certification_ready, created_at
         FROM sustainability_mrv_trails
-        WHERE trail_id = ?1
+        WHERE trail_id = $1
         "#,
     )
     .bind(trail_id)
@@ -7594,7 +7616,7 @@ async fn insert_biodiversity_proxy_result(
             proxy_id, field_id, heterogeneity_score, cover_fraction, uncertainty, status,
             crs, extent_json, source_layer_refs_json, method_version, result_hash, computed_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(&result.proxy_id)
@@ -7625,7 +7647,7 @@ async fn load_biodiversity_proxy_result(
         SELECT proxy_id, field_id, heterogeneity_score, cover_fraction, uncertainty, status,
                crs, extent_json, source_layer_refs_json, method_version, result_hash, computed_at
         FROM biodiversity_proxies
-        WHERE proxy_id = ?1
+        WHERE proxy_id = $1
         "#,
     )
     .bind(proxy_id)
@@ -7649,7 +7671,7 @@ async fn insert_soil_carbon_proxy_result(
             proxy_id, record_id, field_id, proxy_value, uncertainty_low, uncertainty_high, status,
             evidence_refs_json, method_version, result_hash, computed_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(&result.proxy_id)
@@ -7679,7 +7701,7 @@ async fn load_soil_carbon_proxy_result(
         SELECT proxy_id, record_id, field_id, proxy_value, uncertainty_low, uncertainty_high,
                status, evidence_refs_json, method_version, result_hash, computed_at
         FROM soil_carbon_proxies
-        WHERE proxy_id = ?1
+        WHERE proxy_id = $1
         "#,
     )
     .bind(proxy_id)
@@ -7703,7 +7725,7 @@ async fn insert_sustainability_kpi_result(
             kpi_id, field_id, season_id, metric_ref, current_value, target_value, direction,
             at_risk_fraction, status, evidence_refs_json, method_version, result_hash, computed_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         "#,
     )
     .bind(&result.kpi_id)
@@ -7736,7 +7758,7 @@ async fn load_sustainability_kpi_result(
                direction, at_risk_fraction, status, evidence_refs_json, method_version,
                result_hash, computed_at
         FROM sustainability_kpis
-        WHERE kpi_id = ?1
+        WHERE kpi_id = $1
         "#,
     )
     .bind(kpi_id)
@@ -7839,8 +7861,8 @@ async fn load_sustainability_carbon_export_items(
                cf.result_hash, cf.computed_at, sr.field_id, sr.season_id
         FROM carbon_footprints cf
         JOIN sustainability_records sr ON sr.record_id = cf.record_id
-        WHERE sr.field_id = ?1
-          AND (?2 IS NULL OR sr.season_id = ?2)
+        WHERE sr.field_id = $1
+          AND ($2 IS NULL OR sr.season_id = $2)
         ORDER BY cf.computed_at ASC, cf.footprint_id ASC
         "#,
     )
@@ -7887,8 +7909,8 @@ async fn load_sustainability_biomass_export_items(
                be.computed_at, sr.field_id, sr.season_id
         FROM biomass_estimates be
         JOIN sustainability_records sr ON sr.record_id = be.record_id
-        WHERE sr.field_id = ?1
-          AND (?2 IS NULL OR sr.season_id = ?2)
+        WHERE sr.field_id = $1
+          AND ($2 IS NULL OR sr.season_id = $2)
         ORDER BY be.computed_at ASC, be.estimate_id ASC
         "#,
     )
@@ -7932,7 +7954,7 @@ async fn load_sustainability_biodiversity_export_items(
         SELECT proxy_id, field_id, heterogeneity_score, cover_fraction, uncertainty, status, crs,
                extent_json, source_layer_refs_json, method_version, result_hash, computed_at
         FROM biodiversity_proxies
-        WHERE field_id = ?1
+        WHERE field_id = $1
         ORDER BY computed_at ASC, proxy_id ASC
         "#,
     )
@@ -7973,7 +7995,7 @@ async fn load_sustainability_soil_carbon_export_items(
         SELECT proxy_id, record_id, field_id, proxy_value, uncertainty_low, uncertainty_high,
                status, evidence_refs_json, method_version, result_hash, computed_at
         FROM soil_carbon_proxies
-        WHERE field_id = ?1
+        WHERE field_id = $1
         ORDER BY computed_at ASC, proxy_id ASC
         "#,
     )
@@ -8016,8 +8038,8 @@ async fn load_sustainability_kpi_export_items(
                direction, at_risk_fraction, status, evidence_refs_json, method_version,
                result_hash, computed_at
         FROM sustainability_kpis
-        WHERE field_id = ?1
-          AND (?2 IS NULL OR season_id = ?2)
+        WHERE field_id = $1
+          AND ($2 IS NULL OR season_id = $2)
         ORDER BY computed_at ASC, kpi_id ASC
         "#,
     )
@@ -8219,7 +8241,7 @@ async fn load_latest_sustainability_mrv_trail_for_output(
                method_version, crs, extent_json, parameters_json, audit_id, result_hash,
                rederived_result_hash, certification_ready, created_at
         FROM sustainability_mrv_trails
-        WHERE output_ref = ?1
+        WHERE output_ref = $1
         ORDER BY created_at DESC, trail_id DESC
         LIMIT 1
         "#,
@@ -8320,7 +8342,7 @@ async fn insert_sustainability_certification_pack(
             outputs_json, evidence_layer_refs_json, mrv_trails_json, audit_ids_json,
             result_hash, pack_hash, method_version, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         "#,
     )
     .bind(&pack.pack_id)
@@ -8354,7 +8376,7 @@ async fn load_sustainability_certification_pack(
                outputs_json, evidence_layer_refs_json, mrv_trails_json, audit_ids_json,
                result_hash, pack_hash, method_version, created_at
         FROM sustainability_certification_packs
-        WHERE pack_id = ?1
+        WHERE pack_id = $1
         "#,
     )
     .bind(pack_id)
@@ -8370,7 +8392,7 @@ async fn load_sustainability_record_linkage(
     state: &AppState,
     field_id: &str,
 ) -> AppResult<Option<SustainabilityRecordLinkage>> {
-    let row = sqlx::query("SELECT field_id, season FROM fields WHERE field_id = ?1")
+    let row = sqlx::query("SELECT field_id, season FROM fields WHERE field_id = $1")
         .bind(field_id)
         .fetch_optional(&state.pool)
         .await
@@ -8481,7 +8503,7 @@ async fn insert_content_item_with_version(
             content_id, content_type, author_id, org_id, status, current_version,
             created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&content.content_id)
@@ -8516,7 +8538,7 @@ async fn insert_success_story_item_with_version(
             content_id, content_type, author_id, org_id, status, current_version,
             created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&content.content_id)
@@ -8536,7 +8558,7 @@ async fn insert_success_story_item_with_version(
         INSERT INTO cms_success_stories (
             content_id, grower, crop, region, outcome_summary, metrics_json
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(&success_story.content_id)
@@ -8563,7 +8585,7 @@ async fn insert_community_contribution(
             contribution_id, org_id, contributor_id, content_type, body, status, content_id,
             submitted_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&contribution.contribution_id)
@@ -8590,8 +8612,8 @@ async fn persist_community_moderation_result(
     sqlx::query(
         r#"
         UPDATE cms_community_contributions
-        SET status = ?2, content_id = ?3, updated_at = ?4
-        WHERE contribution_id = ?1
+        SET status = $2, content_id = $3, updated_at = $4
+        WHERE contribution_id = $1
         "#,
     )
     .bind(&result.contribution.contribution_id)
@@ -8612,7 +8634,7 @@ async fn persist_community_moderation_result(
                 content_id, content_type, author_id, org_id, status, current_version,
                 created_at, updated_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             "#,
         )
         .bind(&content.content.content_id)
@@ -8643,8 +8665,8 @@ async fn append_content_version_record(
     sqlx::query(
         r#"
         UPDATE cms_contents
-        SET current_version = ?2, updated_at = ?3
-        WHERE content_id = ?1
+        SET current_version = $2, updated_at = $3
+        WHERE content_id = $1
         "#,
     )
     .bind(&content.content_id)
@@ -8666,8 +8688,8 @@ async fn persist_content_workflow_transition(
     sqlx::query(
         r#"
         UPDATE cms_contents
-        SET status = ?2, updated_at = ?3
-        WHERE content_id = ?1
+        SET status = $2, updated_at = $3
+        WHERE content_id = $1
         "#,
     )
     .bind(&transition.content.content_id)
@@ -8712,7 +8734,7 @@ async fn insert_content_tags(state: &AppState, tags: &[ContentTagRecord]) -> App
         sqlx::query(
             r#"
             INSERT INTO cms_content_tags (content_id, kind, value, source, applied_at)
-            VALUES (?1, ?2, ?3, ?4, ?5)
+            VALUES ($1, $2, $3, $4, $5)
             ON CONFLICT(content_id, kind, value) DO UPDATE SET
                 source = excluded.source,
                 applied_at = excluded.applied_at
@@ -8741,7 +8763,7 @@ async fn insert_content_engagement_event(
         INSERT INTO cms_content_engagement_events (
             event_id, content_id, org_id, event_type, actor_id, period, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&event.event_id)
@@ -8767,7 +8789,7 @@ async fn upsert_content_locale_variant(
         INSERT INTO cms_content_locale_variants (
             content_id, locale, version_id, body, status, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT(content_id, locale) DO UPDATE SET
             version_id = excluded.version_id,
             body = excluded.body,
@@ -8801,7 +8823,7 @@ async fn upsert_content_engagement_summary(
             content_id, org_id, period, views, reads, helpful_votes, event_count,
             evidence_refs_json, computed_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT(content_id, org_id, period) DO UPDATE SET
             views = excluded.views,
             reads = excluded.reads,
@@ -8828,7 +8850,7 @@ async fn upsert_content_engagement_summary(
 }
 
 async fn insert_content_workflow_audit_in_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     audit: &ContentWorkflowAuditRecord,
 ) -> AppResult<()> {
     sqlx::query(
@@ -8837,7 +8859,7 @@ async fn insert_content_workflow_audit_in_tx(
             audit_id, content_id, action, from_status, to_status, actor_id, actor_role,
             occurred_at, scheduled_effective_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&audit.audit_id)
@@ -8857,7 +8879,7 @@ async fn insert_content_workflow_audit_in_tx(
 }
 
 async fn insert_community_moderation_audit_in_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     audit: &ContentContributionModerationAuditRecord,
 ) -> AppResult<()> {
     sqlx::query(
@@ -8866,7 +8888,7 @@ async fn insert_community_moderation_audit_in_tx(
             audit_id, contribution_id, action, from_status, to_status, moderator_id,
             occurred_at, reason
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&audit.audit_id)
@@ -8885,13 +8907,13 @@ async fn insert_community_moderation_audit_in_tx(
 }
 
 async fn insert_content_version_in_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     version: &ContentVersionRecord,
 ) -> AppResult<()> {
     sqlx::query(
         r#"
         INSERT INTO cms_content_versions (version_id, content_id, body, created_at)
-        VALUES (?1, ?2, ?3, ?4)
+        VALUES ($1, $2, $3, $4)
         "#,
     )
     .bind(&version.version_id)
@@ -8914,7 +8936,7 @@ async fn load_content_record(
         SELECT content_id, content_type, author_id, org_id, status, current_version,
                created_at, updated_at
         FROM cms_contents
-        WHERE content_id = ?1
+        WHERE content_id = $1
         "#,
     )
     .bind(content_id)
@@ -8949,7 +8971,7 @@ async fn load_success_story_record(
         r#"
         SELECT content_id, grower, crop, region, outcome_summary, metrics_json
         FROM cms_success_stories
-        WHERE content_id = ?1
+        WHERE content_id = $1
         "#,
     )
     .bind(content_id)
@@ -8969,7 +8991,7 @@ async fn load_community_contribution(
         SELECT contribution_id, org_id, contributor_id, content_type, body, status,
                content_id, submitted_at, updated_at
         FROM cms_community_contributions
-        WHERE contribution_id = ?1
+        WHERE contribution_id = $1
         "#,
     )
     .bind(contribution_id)
@@ -8991,7 +9013,7 @@ async fn load_content_search_documents(
                c.current_version, c.created_at, c.updated_at, v.body AS current_body
         FROM cms_contents c
         JOIN cms_content_versions v ON v.version_id = c.current_version
-        WHERE c.org_id = ?1
+        WHERE c.org_id = $1
         ORDER BY c.content_id ASC
         "#,
     )
@@ -9021,7 +9043,7 @@ async fn load_content_portal_document(
                c.current_version, c.created_at, c.updated_at, v.body AS current_body
         FROM cms_contents c
         JOIN cms_content_versions v ON v.version_id = c.current_version
-        WHERE c.content_id = ?1
+        WHERE c.content_id = $1
         "#,
     )
     .bind(content_id)
@@ -9049,9 +9071,9 @@ async fn load_content_engagement_events(
         r#"
         SELECT event_id, content_id, org_id, event_type, actor_id, period, occurred_at
         FROM cms_content_engagement_events
-        WHERE content_id = ?1
-          AND org_id = ?2
-          AND period = ?3
+        WHERE content_id = $1
+          AND org_id = $2
+          AND period = $3
         ORDER BY occurred_at ASC, event_id ASC
         "#,
     )
@@ -9077,8 +9099,8 @@ async fn load_content_locale_variant(
         r#"
         SELECT content_id, locale, version_id, body, status, created_at, updated_at
         FROM cms_content_locale_variants
-        WHERE content_id = ?1
-          AND locale = ?2
+        WHERE content_id = $1
+          AND locale = $2
         "#,
     )
     .bind(content_id)
@@ -9099,7 +9121,7 @@ async fn load_content_versions(
         r#"
         SELECT version_id, content_id, body, created_at
         FROM cms_content_versions
-        WHERE content_id = ?1
+        WHERE content_id = $1
         ORDER BY rowid ASC
         "#,
     )
@@ -9124,7 +9146,7 @@ async fn insert_collaboration_channel(
         INSERT INTO collab_channels (
             channel_id, org_id, field_ref, member_account_ids_json, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(&channel.channel_id)
@@ -9148,7 +9170,7 @@ async fn insert_collaboration_message(
     sqlx::query(
         r#"
         INSERT INTO collab_messages (message_id, channel_id, author_id, body, sent_at)
-        VALUES (?1, ?2, ?3, ?4, ?5)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(&message.message_id)
@@ -9165,7 +9187,7 @@ async fn insert_collaboration_message(
         INSERT INTO collab_message_audits (
             audit_id, message_id, channel_id, org_id, actor_id, event_type, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(format!("collab-message-audit-{}", Uuid::new_v4()))
@@ -9196,7 +9218,7 @@ async fn insert_collaboration_permission_audit(
             audit_id, org_id, actor_org_id, actor_id, action, permission,
             allowed, reason_code, channel_id, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(format!("collab-permission-audit-{}", Uuid::new_v4()))
@@ -9225,7 +9247,7 @@ async fn upsert_collaboration_presence(
         INSERT INTO collab_presence (
             org_id, channel_id, account_id, state, last_seen, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT(channel_id, account_id) DO UPDATE SET org_id = excluded.org_id,
                                                           state = excluded.state,
                                                           last_seen = excluded.last_seen,
@@ -9263,7 +9285,7 @@ async fn load_collaboration_presence_records(
         r#"
         SELECT org_id, channel_id, account_id, state, last_seen, updated_at
         FROM collab_presence
-        WHERE channel_id = ?1
+        WHERE channel_id = $1
         ORDER BY account_id ASC
         "#,
     )
@@ -9298,7 +9320,7 @@ async fn insert_collaboration_notifications(
                 notification_id, event_id, org_id, channel_id, recipient_account_id,
                 event_type, source_ref, body, delivery_state, created_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             "#,
         )
         .bind(&notification.notification_id)
@@ -9341,7 +9363,7 @@ async fn persist_collaboration_session_replay(
         INSERT INTO collab_sessions (
             session_id, org_id, created_at, event_count, has_explicit_gap
         )
-        VALUES (?1, ?2, ?3, ?4, ?5)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(&replay.session.session_id)
@@ -9363,7 +9385,7 @@ async fn persist_collaboration_session_replay(
             INSERT INTO collab_session_events (
                 event_id, session_id, org_id, kind, occurred_at, actor_id, subject_ref, note
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             "#,
         )
         .bind(&event.event_id)
@@ -9391,7 +9413,7 @@ async fn load_collaboration_session_replay(
         r#"
         SELECT session_id, org_id, created_at, event_count, has_explicit_gap
         FROM collab_sessions
-        WHERE session_id = ?1
+        WHERE session_id = $1
         "#,
     )
     .bind(session_id)
@@ -9412,7 +9434,7 @@ async fn load_collaboration_session_replay(
         r#"
         SELECT event_id, session_id, org_id, kind, occurred_at, actor_id, subject_ref, note
         FROM collab_session_events
-        WHERE session_id = ?1
+        WHERE session_id = $1
         ORDER BY occurred_at ASC, kind ASC, event_id ASC
         "#,
     )
@@ -9464,7 +9486,7 @@ async fn persist_collaboration_session_annotation(
             annotation_id, scene_id, field_id, author, crs, audit_id, label, note, severity,
             geometry_json, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(&annotation.annotation_id)
@@ -9489,7 +9511,7 @@ async fn persist_collaboration_session_annotation(
             link_id, session_id, org_id, scene_id, annotation_id, actor_id,
             visible, recoverable, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&link.link_id)
@@ -9510,7 +9532,7 @@ async fn persist_collaboration_session_annotation(
         INSERT INTO collab_session_events (
             event_id, session_id, org_id, kind, occurred_at, actor_id, subject_ref, note
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(format!("{}:event", link.link_id))
@@ -9533,8 +9555,8 @@ async fn persist_collaboration_session_annotation(
         r#"
         UPDATE collab_sessions
         SET event_count = event_count + 1,
-            has_explicit_gap = CASE WHEN ?1 = 1 THEN 1 ELSE has_explicit_gap END
-        WHERE session_id = ?2
+            has_explicit_gap = CASE WHEN $1 = 1 THEN 1 ELSE has_explicit_gap END
+        WHERE session_id = $2
         "#,
     )
     .bind(if link.recoverable { 1_i64 } else { 0_i64 })
@@ -9562,8 +9584,8 @@ async fn load_collaboration_session_annotations(
             a.label, a.note, a.severity, a.geometry_json, a.created_at, a.updated_at
         FROM collab_session_annotations csa
         INNER JOIN annotations a ON a.annotation_id = csa.annotation_id
-        WHERE csa.session_id = ?1
-          AND csa.org_id = ?2
+        WHERE csa.session_id = $1
+          AND csa.org_id = $2
           AND csa.visible = 1
         ORDER BY csa.occurred_at ASC, csa.link_id ASC
         "#,
@@ -9585,7 +9607,7 @@ async fn load_collaboration_session_annotations(
 }
 
 fn decode_collaboration_session_annotation_link(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> CollaborationSessionAnnotationLinkRecord {
     CollaborationSessionAnnotationLinkRecord {
         link_id: row.get("link_id"),
@@ -9609,7 +9631,7 @@ async fn load_collaboration_operator_console_streams(
         SELECT stream_id, org_id, mission_ref, source_ref, state, latency_budget_ms,
                started_at, updated_at, evidence_refs_json
         FROM collab_streams
-        WHERE org_id = ?1
+        WHERE org_id = $1
         ORDER BY updated_at DESC, stream_id ASC
         "#,
     )
@@ -9632,7 +9654,7 @@ async fn load_collaboration_operator_console_active_alerts(
         SELECT alert_id, org_id, channel_id, source, severity, trigger_ref,
                body, state, raised_at, updated_at
         FROM collab_emergency_alerts
-        WHERE org_id = ?1
+        WHERE org_id = $1
           AND state IN ('raised', 'acknowledged')
         ORDER BY updated_at DESC, alert_id ASC
         "#,
@@ -9658,7 +9680,7 @@ async fn upsert_collaboration_mission_plan(
         INSERT INTO collab_mission_plans (
             plan_id, org_id, mission_ref, version, waypoints_json, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         ON CONFLICT(plan_id) DO UPDATE SET org_id = excluded.org_id,
                                              mission_ref = excluded.mission_ref,
                                              version = excluded.version,
@@ -9689,8 +9711,8 @@ async fn persist_collaboration_mission_edit_result(
         sqlx::query(
             r#"
             UPDATE collab_mission_plans
-            SET version = ?1, waypoints_json = ?2, updated_at = ?3
-            WHERE plan_id = ?4
+            SET version = $1, waypoints_json = $2, updated_at = $3
+            WHERE plan_id = $4
             "#,
         )
         .bind(result.plan.version as i64)
@@ -9707,7 +9729,7 @@ async fn persist_collaboration_mission_edit_result(
 }
 
 async fn insert_collaboration_mission_edit_audit_query(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     audit: &CollaborationMissionEditAuditRecord,
 ) -> AppResult<()> {
     sqlx::query(
@@ -9716,7 +9738,7 @@ async fn insert_collaboration_mission_edit_audit_query(
             audit_id, plan_id, mission_ref, actor_id, waypoint_id, base_version,
             resulting_version, decision, reason_code, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(&audit.audit_id)
@@ -9747,7 +9769,7 @@ async fn insert_collaboration_mission_dispatch_audit(
             audit_id, plan_id, mission_ref, actor_id, version, allowed,
             blocking_guardrails_json, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&audit.audit_id)
@@ -9772,7 +9794,7 @@ async fn load_collaboration_mission_plan(
         r#"
         SELECT plan_id, org_id, mission_ref, version, waypoints_json, updated_at
         FROM collab_mission_plans
-        WHERE plan_id = ?1
+        WHERE plan_id = $1
         "#,
     )
     .bind(plan_id)
@@ -9784,7 +9806,7 @@ async fn load_collaboration_mission_plan(
 }
 
 fn decode_collaboration_mission_plan(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<CollaborationMissionPlanRecord> {
     let waypoints = serde_json::from_str::<Vec<CollaborationMissionWaypoint>>(
         &row.get::<String, _>("waypoints_json"),
@@ -9815,7 +9837,7 @@ async fn persist_collaboration_emergency_alert_raise(
                 delivery_id, alert_id, org_id, channel_id, recipient_account_id,
                 delivery_state, retry_count, last_attempt_at
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             "#,
         )
         .bind(&delivery.delivery_id)
@@ -9843,8 +9865,8 @@ async fn persist_collaboration_emergency_alert_transition(
     sqlx::query(
         r#"
         UPDATE collab_emergency_alerts
-        SET state = ?1, updated_at = ?2
-        WHERE alert_id = ?3
+        SET state = $1, updated_at = $2
+        WHERE alert_id = $3
         "#,
     )
     .bind(result.alert.state.as_str())
@@ -9859,7 +9881,7 @@ async fn persist_collaboration_emergency_alert_transition(
 }
 
 async fn insert_collaboration_emergency_alert_query(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     alert: &CollaborationEmergencyAlertRecord,
 ) -> AppResult<()> {
     sqlx::query(
@@ -9868,7 +9890,7 @@ async fn insert_collaboration_emergency_alert_query(
             alert_id, org_id, channel_id, source, severity, trigger_ref,
             body, state, raised_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(&alert.alert_id)
@@ -9888,7 +9910,7 @@ async fn insert_collaboration_emergency_alert_query(
 }
 
 async fn insert_collaboration_emergency_alert_audit_query(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     audit: &CollaborationEmergencyAlertAuditRecord,
 ) -> AppResult<()> {
     sqlx::query(
@@ -9896,7 +9918,7 @@ async fn insert_collaboration_emergency_alert_audit_query(
         INSERT INTO collab_alert_audits (
             audit_id, alert_id, action, actor_id, from_state, to_state, occurred_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&audit.audit_id)
@@ -9921,7 +9943,7 @@ async fn load_collaboration_emergency_alert(
         SELECT alert_id, org_id, channel_id, source, severity, trigger_ref,
                body, state, raised_at, updated_at
         FROM collab_emergency_alerts
-        WHERE alert_id = ?1
+        WHERE alert_id = $1
         "#,
     )
     .bind(alert_id)
@@ -9934,7 +9956,7 @@ async fn load_collaboration_emergency_alert(
 }
 
 fn decode_collaboration_emergency_alert(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<CollaborationEmergencyAlertRecord> {
     Ok(CollaborationEmergencyAlertRecord {
         alert_id: row.get("alert_id"),
@@ -9987,7 +10009,7 @@ async fn insert_collaboration_stream(
             stream_id, org_id, mission_ref, source_ref, state, latency_budget_ms,
             started_at, updated_at, evidence_refs_json
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         "#,
     )
     .bind(&stream.stream_id)
@@ -10014,8 +10036,8 @@ async fn persist_collaboration_stream_relay_result(
     sqlx::query(
         r#"
         UPDATE collab_streams
-        SET state = ?1, updated_at = ?2
-        WHERE stream_id = ?3
+        SET state = $1, updated_at = $2
+        WHERE stream_id = $3
         "#,
     )
     .bind(result.stream.state.as_str())
@@ -10032,7 +10054,7 @@ async fn persist_collaboration_stream_relay_result(
                 frame_id, stream_id, org_id, sequence, captured_at, relayed_at,
                 latency_ms, payload_ref, encoded_ref, relay_ref, view_ref, dropped
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             "#,
         )
         .bind(&frame.frame_id)
@@ -10065,7 +10087,7 @@ async fn load_collaboration_stream(
         SELECT stream_id, org_id, mission_ref, source_ref, state, latency_budget_ms,
                started_at, updated_at, evidence_refs_json
         FROM collab_streams
-        WHERE stream_id = ?1
+        WHERE stream_id = $1
         "#,
     )
     .bind(stream_id)
@@ -10085,7 +10107,7 @@ async fn load_collaboration_stream_frames(
         SELECT frame_id, stream_id, org_id, sequence, captured_at, relayed_at,
                latency_ms, payload_ref, encoded_ref, relay_ref, view_ref, dropped
         FROM collab_stream_frames
-        WHERE stream_id = ?1
+        WHERE stream_id = $1
         ORDER BY sequence ASC
         "#,
     )
@@ -10104,7 +10126,7 @@ async fn next_collaboration_stream_sequence(state: &AppState, stream_id: &str) -
         r#"
         SELECT MAX(sequence)
         FROM collab_stream_frames
-        WHERE stream_id = ?1
+        WHERE stream_id = $1
         "#,
     )
     .bind(stream_id)
@@ -10115,7 +10137,7 @@ async fn next_collaboration_stream_sequence(state: &AppState, stream_id: &str) -
 }
 
 fn decode_collaboration_stream(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<CollaborationLiveStreamRecord> {
     let evidence_refs = serde_json::from_str::<Vec<String>>(
         &row.get::<String, _>("evidence_refs_json"),
@@ -10137,7 +10159,7 @@ fn decode_collaboration_stream(
 }
 
 fn decode_collaboration_stream_frame(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<CollaborationStreamFrameRecord> {
     Ok(CollaborationStreamFrameRecord {
         frame_id: row.get("frame_id"),
@@ -10175,7 +10197,7 @@ async fn load_collaboration_channel(
         r#"
         SELECT channel_id, org_id, field_ref, member_account_ids_json, created_at
         FROM collab_channels
-        WHERE channel_id = ?1
+        WHERE channel_id = $1
         "#,
     )
     .bind(channel_id)
@@ -10211,7 +10233,7 @@ async fn load_collaboration_messages(
         r#"
         SELECT message_id, channel_id, author_id, body, sent_at
         FROM collab_messages
-        WHERE channel_id = ?1
+        WHERE channel_id = $1
         ORDER BY rowid ASC
         "#,
     )
@@ -10234,7 +10256,7 @@ async fn load_latest_alert_rule(
         SELECT rule_id, version, event_type, subject_ref, severity, channels_json, status,
                created_at, updated_at
         FROM alert_rules
-        WHERE rule_id = ?1
+        WHERE rule_id = $1
         ORDER BY version DESC
         LIMIT 1
         "#,
@@ -10256,7 +10278,7 @@ async fn load_plugin_registration(
         SELECT plugin_id, name, version, kind, host_api_version, capabilities_json, entrypoint,
                status
         FROM plugin_registrations
-        WHERE plugin_id = ?1
+        WHERE plugin_id = $1
         "#,
     )
     .bind(plugin_id)
@@ -10310,7 +10332,7 @@ async fn load_soil_iot_device(
         SELECT device_id, org_id, field_id, zone_id, sensor_type, latitude, longitude, crs,
                calibration_profile_ref, status, created_at, updated_at
         FROM soil_iot_devices
-        WHERE device_id = ?1
+        WHERE device_id = $1
         "#,
     )
     .bind(device_id)
@@ -10329,7 +10351,7 @@ async fn load_soil_iot_config_push(
         r#"
         SELECT push_id, device_id, config_version, pushed_at, push_status, failure_reason, updated_at
         FROM soil_iot_config_pushes
-        WHERE push_id = ?1
+        WHERE push_id = $1
         "#,
     )
     .bind(push_id)
@@ -10348,7 +10370,7 @@ async fn append_fleet_component_event(
         r#"
         INSERT INTO fleet_component_events
             (component_id, event_type, airframe_id, event_at, actor, details)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(&event.component_id)
@@ -10373,7 +10395,7 @@ async fn load_fleet_component(
         SELECT component_id, component_type, serial, airframe_id, installed_at, removed_at,
                service_history_json, flight_hours, cycles, duty_score, created_at, updated_at
         FROM fleet_components
-        WHERE component_id = ?1
+        WHERE component_id = $1
         "#,
     )
     .bind(component_id)
@@ -10395,7 +10417,7 @@ async fn load_active_fleet_components_for_airframe(
         SELECT component_id, component_type, serial, airframe_id, installed_at, removed_at,
                service_history_json, flight_hours, cycles, duty_score, created_at, updated_at
         FROM fleet_components
-        WHERE airframe_id = ?1
+        WHERE airframe_id = $1
           AND removed_at IS NULL
         ORDER BY component_id ASC
         "#,
@@ -10419,8 +10441,8 @@ async fn load_component_duty_accruals_for_session(
         r#"
         SELECT session_id, component_id, airframe_id, flight_hours, cycles, duty_score, accrued_at
         FROM fleet_component_duty_accruals
-        WHERE session_id = ?1
-          AND airframe_id = ?2
+        WHERE session_id = $1
+          AND airframe_id = $2
         ORDER BY component_id ASC
         "#,
     )
@@ -10461,7 +10483,7 @@ async fn validate_orthomosaic_linkage(
         )));
     }
 
-    let scene_row = sqlx::query("SELECT field_id, season_id FROM scenes WHERE scene_id = ?1")
+    let scene_row = sqlx::query("SELECT field_id, season_id FROM scenes WHERE scene_id = $1")
         .bind(&scene_id)
         .fetch_optional(&state.pool)
         .await
@@ -10493,7 +10515,7 @@ async fn validate_orthomosaic_linkage(
 
 async fn orthomosaic_frame_set_exists(state: &AppState, frame_set_id: &str) -> AppResult<bool> {
     let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM orthomosaic_frame_sets WHERE frame_set_id = ?1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM orthomosaic_frame_sets WHERE frame_set_id = $1")
             .bind(frame_set_id)
             .fetch_one(&state.pool)
             .await
@@ -10510,7 +10532,7 @@ async fn load_orthomosaic_frame_set(
         r#"
         SELECT frame_set_id, scene_id, field_id, season_id, frames_json, crs_hint, created_at
         FROM orthomosaic_frame_sets
-        WHERE frame_set_id = ?1
+        WHERE frame_set_id = $1
         "#,
     )
     .bind(frame_set_id)
@@ -10530,7 +10552,7 @@ async fn load_orthomosaic_reconstruction(
         r#"
         SELECT recon_id, frame_set_id, params_json, status, failure_reason, created_at, updated_at
         FROM orthomosaic_reconstructions
-        WHERE recon_id = ?1
+        WHERE recon_id = $1
         "#,
     )
     .bind(recon_id)
@@ -10559,7 +10581,7 @@ async fn insert_copilot_conversation(
     sqlx::query(
         r#"
         INSERT INTO copilot_conversations (conversation_id, field_id, created_at)
-        VALUES (?1, ?2, ?3)
+        VALUES ($1, $2, $3)
         "#,
     )
     .bind(&conversation.conversation_id)
@@ -10580,7 +10602,7 @@ async fn load_copilot_conversation(
         r#"
         SELECT conversation_id, field_id, created_at
         FROM copilot_conversations
-        WHERE conversation_id = ?1
+        WHERE conversation_id = $1
         "#,
     )
     .bind(conversation_id)
@@ -10592,7 +10614,7 @@ async fn load_copilot_conversation(
 }
 
 fn decode_copilot_conversation(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<CopilotConversationRecord> {
     Ok(CopilotConversationRecord {
         conversation_id: row.get("conversation_id"),
@@ -10605,7 +10627,7 @@ async fn insert_copilot_turn(state: &AppState, turn: &CopilotTurnRecord) -> AppR
     sqlx::query(
         r#"
         INSERT INTO copilot_turns (turn_id, conversation_id, field_id, role, created_at)
-        VALUES (?1, ?2, ?3, ?4, ?5)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(&turn.turn_id)
@@ -10620,7 +10642,7 @@ async fn insert_copilot_turn(state: &AppState, turn: &CopilotTurnRecord) -> AppR
     Ok(())
 }
 
-fn decode_copilot_turn(row: &sqlx::sqlite::SqliteRow) -> AppResult<CopilotTurnRecord> {
+fn decode_copilot_turn(row: &crate::db::DbRow) -> AppResult<CopilotTurnRecord> {
     Ok(CopilotTurnRecord {
         conversation_id: row.get("conversation_id"),
         field_id: row.get("field_id"),
@@ -10640,9 +10662,9 @@ async fn crop_inference_mosaic_is_published(
         r#"
         SELECT COUNT(*)
         FROM products
-        WHERE product_id = ?1
-          AND field_id = ?2
-          AND season_id = ?3
+        WHERE product_id = $1
+          AND field_id = $2
+          AND season_id = $3
           AND lower(publish_status) = 'published'
           AND provenance_hash IS NOT NULL
           AND trim(provenance_hash) <> ''
@@ -10665,7 +10687,7 @@ async fn insert_crop_inference_run(state: &AppState, record: &InferenceRunRecord
             run_id, mosaic_ref, field_id, season_id, model_id, model_version,
             status, failure_reason_code, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(&record.run_id)
@@ -10689,10 +10711,10 @@ async fn update_crop_inference_run(state: &AppState, record: &InferenceRunRecord
     sqlx::query(
         r#"
         UPDATE crop_inference_runs
-        SET status = ?2,
-            failure_reason_code = ?3,
-            updated_at = ?4
-        WHERE run_id = ?1
+        SET status = $2,
+            failure_reason_code = $3,
+            updated_at = $4
+        WHERE run_id = $1
         "#,
     )
     .bind(&record.run_id)
@@ -10715,7 +10737,7 @@ async fn insert_crop_inference_progress(
         INSERT INTO crop_inference_progress (
             progress_id, run_id, tiles_total, tiles_done, coverage_fraction, stage, observed_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&progress.progress_id)
@@ -10739,7 +10761,7 @@ async fn load_crop_inference_progress(
         r#"
         SELECT progress_id, run_id, tiles_total, tiles_done, coverage_fraction, stage, observed_at
         FROM crop_inference_progress
-        WHERE run_id = ?1
+        WHERE run_id = $1
         ORDER BY observed_at ASC, progress_id ASC
         "#,
     )
@@ -10771,7 +10793,7 @@ async fn insert_crop_inference_stall_event(
         INSERT INTO crop_inference_stall_events (
             stall_id, run_id, last_progress_at, detected_at, stall_window_seconds, flagged
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(&event.stall_id)
@@ -10795,7 +10817,7 @@ async fn load_crop_inference_run(
         SELECT run_id, mosaic_ref, field_id, season_id, model_id, model_version,
                status, failure_reason_code, created_at, updated_at
         FROM crop_inference_runs
-        WHERE run_id = ?1
+        WHERE run_id = $1
         "#,
     )
     .bind(run_id)
@@ -10806,7 +10828,7 @@ async fn load_crop_inference_run(
     row.map(|row| decode_crop_inference_run(&row)).transpose()
 }
 
-fn decode_crop_inference_run(row: &sqlx::sqlite::SqliteRow) -> AppResult<InferenceRunRecord> {
+fn decode_crop_inference_run(row: &crate::db::DbRow) -> AppResult<InferenceRunRecord> {
     let status = row
         .get::<String, _>("status")
         .parse::<InferenceRunStatus>()
@@ -10828,7 +10850,7 @@ fn decode_crop_inference_run(row: &sqlx::sqlite::SqliteRow) -> AppResult<Inferen
 
 async fn crop_model_exists(state: &AppState, model_id: &str, version: &str) -> AppResult<bool> {
     let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM crop_models WHERE model_id = ?1 AND version = ?2")
+        sqlx::query_scalar("SELECT COUNT(*) FROM crop_models WHERE model_id = $1 AND version = $2")
             .bind(model_id)
             .bind(version)
             .fetch_one(&state.pool)
@@ -10848,7 +10870,7 @@ async fn audit_crop_model_event(
     sqlx::query(
         r#"
         INSERT INTO crop_model_events (model_id, version, event_type, created_at, details)
-        VALUES (?1, ?2, ?3, ?4, ?5)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(model_id)
@@ -10892,7 +10914,7 @@ async fn persist_crop_detection_verification(
             zone_geometry_json, verification_state, actor, verified_at,
             corrected_label, corrected_geometry_json, correction_label_json
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT(detection_id) DO UPDATE SET
             task = excluded.task,
             label = excluded.label,
@@ -10923,7 +10945,7 @@ async fn persist_crop_detection_verification(
     .await
     .map_err(Error::from)?;
 
-    sqlx::query("DELETE FROM crop_detection_correction_labels WHERE source_detection_id = ?1")
+    sqlx::query("DELETE FROM crop_detection_correction_labels WHERE source_detection_id = $1")
         .bind(&record.detection_id)
         .execute(&mut *tx)
         .await
@@ -10937,7 +10959,7 @@ async fn persist_crop_detection_verification(
 }
 
 async fn persist_crop_detection_correction_label(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     label: &CropDetectionCorrectionLabel,
 ) -> AppResult<()> {
     let geometry_json =
@@ -10951,7 +10973,7 @@ async fn persist_crop_detection_correction_label(
             label_id, source_detection_id, task, label, geometry_json,
             actor, created_at, evidence_tile_refs_json
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(&label.label_id)
@@ -10974,7 +10996,7 @@ async fn load_crop_detection_verification_state(
     detection_id: &str,
 ) -> AppResult<Option<DetectionVerificationState>> {
     let state_value = sqlx::query_scalar::<_, String>(
-        "SELECT verification_state FROM crop_detection_verifications WHERE detection_id = ?1",
+        "SELECT verification_state FROM crop_detection_verifications WHERE detection_id = $1",
     )
     .bind(detection_id)
     .fetch_optional(&state.pool)
@@ -10996,7 +11018,7 @@ async fn load_crop_detection_verification_record(
                zone_geometry_json, verification_state, actor, verified_at,
                corrected_label, corrected_geometry_json, correction_label_json
         FROM crop_detection_verifications
-        WHERE detection_id = ?1
+        WHERE detection_id = $1
         "#,
     )
     .bind(detection_id)
@@ -11009,7 +11031,7 @@ async fn load_crop_detection_verification_record(
 }
 
 fn decode_crop_detection_verification_record(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<CropDetectionVerificationRecord> {
     let evidence_tile_refs =
         serde_json::from_str::<Vec<String>>(&row.get::<String, _>("evidence_tile_refs_json"))
@@ -11172,7 +11194,7 @@ async fn persist_crop_detection_finding_recommendation(
             annotation_id, scene_id, field_id, author, crs, audit_id, label,
             note, severity, geometry_json, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         ON CONFLICT(annotation_id) DO UPDATE SET
             scene_id = excluded.scene_id,
             field_id = excluded.field_id,
@@ -11208,7 +11230,7 @@ async fn persist_crop_detection_finding_recommendation(
             recommendation_id, scene_id, field_id, title, note, category, priority,
             status, evidence_refs_json, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         ON CONFLICT(recommendation_id) DO UPDATE SET
             scene_id = excluded.scene_id,
             field_id = excluded.field_id,
@@ -11236,7 +11258,7 @@ async fn persist_crop_detection_finding_recommendation(
     .await
     .map_err(Error::from)?;
 
-    sqlx::query("DELETE FROM recommendation_annotations WHERE recommendation_id = ?1")
+    sqlx::query("DELETE FROM recommendation_annotations WHERE recommendation_id = $1")
         .bind(&recommendation.recommendation_id)
         .execute(&mut *tx)
         .await
@@ -11245,7 +11267,7 @@ async fn persist_crop_detection_finding_recommendation(
         sqlx::query(
             r#"
             INSERT INTO recommendation_annotations (recommendation_id, annotation_id)
-            VALUES (?1, ?2)
+            VALUES ($1, $2)
             "#,
         )
         .bind(&recommendation.recommendation_id)
@@ -11283,7 +11305,7 @@ async fn persist_crop_closed_loop_proposal(
             approval_required, dispatch_authorized, confidence_floor, refly_area_json,
             treatment_prescription_ref, findings_json, evidence_refs_json
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         "#,
     )
     .bind(&proposal.proposal_id)
@@ -11316,7 +11338,7 @@ async fn load_crop_closed_loop_proposal(
                approval_required, dispatch_authorized, confidence_floor, refly_area_json,
                treatment_prescription_ref, findings_json, evidence_refs_json
         FROM crop_closed_loop_proposals
-        WHERE proposal_id = ?1
+        WHERE proposal_id = $1
         "#,
     )
     .bind(proposal_id)
@@ -11329,7 +11351,7 @@ async fn load_crop_closed_loop_proposal(
 }
 
 fn decode_crop_closed_loop_proposal(
-    row: &sqlx::sqlite::SqliteRow,
+    row: &crate::db::DbRow,
 ) -> AppResult<CropClosedLoopProposal> {
     let action = serde_json::from_str::<CropClosedLoopAction>(&row.get::<String, _>("action"))
         .map_err(|err| {
@@ -11391,7 +11413,7 @@ async fn assert_field_owned_by_org(
     org_id: &str,
     field_id: &str,
 ) -> AppResult<()> {
-    let owner: Option<String> = sqlx::query_scalar("SELECT owner FROM fields WHERE field_id = ?1")
+    let owner: Option<String> = sqlx::query_scalar("SELECT owner FROM fields WHERE field_id = $1")
         .bind(field_id)
         .fetch_optional(&state.pool)
         .await
@@ -11415,7 +11437,7 @@ async fn insert_compliance_record(state: &AppState, record: &ComplianceRecord) -
             record_id, version, record_type, org_id, field_id, flight_id, created_at,
             actor, provenance_ref, prior_version, change_reason, payload_json
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(&record.record_id)
@@ -11446,7 +11468,7 @@ async fn load_latest_compliance_record(
         SELECT record_id, version, record_type, org_id, field_id, flight_id, created_at,
                actor, provenance_ref, prior_version, change_reason, payload_json
         FROM compliance_records
-        WHERE record_id = ?1
+        WHERE record_id = $1
         ORDER BY version DESC
         LIMIT 1
         "#,
@@ -11468,7 +11490,7 @@ async fn load_compliance_records_for_report(
         r#"
         SELECT record_id, version, record_type, org_id, field_id, flight_id, created_at, actor, provenance_ref, prior_version, change_reason, payload_json
         FROM compliance_records
-        WHERE org_id = ?1 AND field_id = ?2
+        WHERE org_id = $1 AND field_id = $2
         ORDER BY record_type ASC, record_id ASC, version ASC
         "#,
     )
@@ -11545,7 +11567,7 @@ async fn persist_compliance_authority_export(
             export_id, report_id, authority_format, org_id, field_id, generated_at,
             residency_tag, storage_region, retention_class, export_json
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT(export_id) DO UPDATE SET
             generated_at = excluded.generated_at,
             residency_tag = excluded.residency_tag,
@@ -11582,7 +11604,7 @@ async fn persist_compliance_authority_share(
             share_id, export_id, report_id, authority_format, created_at, expires_at, revoked_at,
             residency_tag, storage_region, retention_class, share_json
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         ON CONFLICT(share_id) DO UPDATE SET
             revoked_at = excluded.revoked_at,
             share_json = excluded.share_json
@@ -11611,7 +11633,7 @@ async fn load_compliance_authority_share(
     share_id: &str,
 ) -> AppResult<Option<ComplianceAuthorityShareArtifact>> {
     let share_json = sqlx::query_scalar::<_, String>(
-        "SELECT share_json FROM compliance_authority_shares WHERE share_id = ?1",
+        "SELECT share_json FROM compliance_authority_shares WHERE share_id = $1",
     )
     .bind(share_id)
     .fetch_optional(&state.pool)
@@ -11641,7 +11663,7 @@ async fn audit_compliance_authority_share_event(
         INSERT INTO compliance_authority_share_events (
             share_id, event_type, actor, created_at, details
         )
-        VALUES (?1, ?2, ?3, ?4, ?5)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(&share.share_id)
@@ -11670,7 +11692,7 @@ async fn audit_compliance_record_event(
     sqlx::query(
         r#"
         INSERT INTO compliance_record_events (record_id, event_type, actor, created_at, details)
-        VALUES (?1, ?2, ?3, ?4, ?5)
+        VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(record_id)
@@ -11694,7 +11716,7 @@ async fn insert_airspace_zone(state: &AppState, record: &AirspaceZoneRecord) -> 
             zone_id, zone_class, crs, geometry_json, min_lon, min_lat, max_lon, max_lat,
             effective_from, effective_to, source, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(&record.zone_id)
@@ -11754,7 +11776,7 @@ async fn field_owner_for_farm(
 
 async fn load_scene_field(
     state: &AppState,
-    scene_row: Option<&sqlx::sqlite::SqliteRow>,
+    scene_row: Option<&crate::db::DbRow>,
 ) -> AppResult<Option<FieldRecord>> {
     let Some(field_id) = scene_row.and_then(|row| row.get::<Option<String>, _>("field_id")) else {
         return Ok(None);
@@ -11772,7 +11794,7 @@ async fn load_annotation(
         r#"
         SELECT annotation_id, scene_id, field_id, author, crs, audit_id, label, note, severity, geometry_json, created_at, updated_at
         FROM annotations
-        WHERE scene_id = ?1 AND annotation_id = ?2
+        WHERE scene_id = $1 AND annotation_id = $2
         "#,
     )
     .bind(scene_id)
@@ -11793,7 +11815,7 @@ async fn load_recommendation(
         r#"
         SELECT recommendation_id, scene_id, field_id, title, note, category, priority, status, evidence_refs_json, created_at, updated_at
         FROM recommendations
-        WHERE scene_id = ?1 AND recommendation_id = ?2
+        WHERE scene_id = $1 AND recommendation_id = $2
         "#,
     )
     .bind(scene_id)
@@ -11817,7 +11839,7 @@ async fn load_report(
         r#"
         SELECT report_id, scene_id, field_id, title, format, path, visibility, annotation_count, recommendation_count, created_at
         FROM reports
-        WHERE scene_id = ?1 AND report_id = ?2
+        WHERE scene_id = $1 AND report_id = $2
         "#,
     )
     .bind(scene_id)
@@ -11831,7 +11853,7 @@ async fn load_report(
 
 async fn load_report_by_id(state: &AppState, report_id: &str) -> AppResult<Option<ReportRecord>> {
     let row = sqlx::query(
-        "SELECT report_id, scene_id, field_id, title, format, path, visibility, annotation_count, recommendation_count, created_at FROM reports WHERE report_id = ?1",
+        "SELECT report_id, scene_id, field_id, title, format, path, visibility, annotation_count, recommendation_count, created_at FROM reports WHERE report_id = $1",
     )
     .bind(report_id)
     .fetch_optional(&state.pool)
@@ -12037,7 +12059,7 @@ async fn load_report_share(
                revoked_at AS share_revoked_at,
                created_at AS share_created_at
         FROM report_shares
-        WHERE share_token = ?1
+        WHERE share_token = $1
         "#,
     )
     .bind(share_token)
@@ -12072,7 +12094,7 @@ async fn load_report_share_with_report(
                r.created_at
         FROM report_shares s
         JOIN reports r ON r.report_id = s.report_id AND r.scene_id = s.scene_id
-        WHERE s.share_token = ?1
+        WHERE s.share_token = $1
         "#,
     )
     .bind(share_token)
@@ -12092,7 +12114,7 @@ async fn audit_report_share_event(
     sqlx::query(
         r#"
         INSERT INTO report_share_events (share_token, report_id, scene_id, event_type, created_at, details)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(&share.share_token)
@@ -12116,7 +12138,7 @@ async fn load_recommendation_annotation_ids(
         r#"
         SELECT annotation_id
         FROM recommendation_annotations
-        WHERE recommendation_id = ?1
+        WHERE recommendation_id = $1
         ORDER BY annotation_id ASC
         "#,
     )
@@ -12139,7 +12161,7 @@ async fn load_scene_annotation_records(
         r#"
         SELECT annotation_id, scene_id, field_id, author, crs, audit_id, label, note, severity, geometry_json, created_at, updated_at
         FROM annotations
-        WHERE scene_id = ?1
+        WHERE scene_id = $1
         ORDER BY created_at ASC
         "#,
     )
@@ -12164,7 +12186,7 @@ async fn load_scene_recommendation_records(
         r#"
         SELECT recommendation_id, scene_id, field_id, title, note, category, priority, status, evidence_refs_json, created_at, updated_at
         FROM recommendations
-        WHERE scene_id = ?1
+        WHERE scene_id = $1
         ORDER BY created_at DESC
         "#,
     )
@@ -12189,8 +12211,8 @@ async fn load_field_annotation_records(
         r#"
         SELECT annotation_id, scene_id, field_id, author, crs, audit_id, label, note, severity, geometry_json, created_at, updated_at
         FROM annotations
-        WHERE field_id = ?1
-           OR scene_id IN (SELECT scene_id FROM scenes WHERE field_id = ?1)
+        WHERE field_id = $1
+           OR scene_id IN (SELECT scene_id FROM scenes WHERE field_id = $1)
         ORDER BY scene_id ASC, created_at ASC, annotation_id ASC
         "#,
     )
@@ -12215,8 +12237,8 @@ async fn load_field_recommendation_records(
         r#"
         SELECT recommendation_id, scene_id, field_id, title, note, category, priority, status, evidence_refs_json, created_at, updated_at
         FROM recommendations
-        WHERE field_id = ?1
-           OR scene_id IN (SELECT scene_id FROM scenes WHERE field_id = ?1)
+        WHERE field_id = $1
+           OR scene_id IN (SELECT scene_id FROM scenes WHERE field_id = $1)
         ORDER BY scene_id ASC, created_at ASC, recommendation_id ASC
         "#,
     )
@@ -12235,7 +12257,7 @@ async fn load_field_recommendation_records(
 
 async fn load_scene_field_id(state: &AppState, scene_id: &str) -> AppResult<Option<String>> {
     Ok(
-        sqlx::query("SELECT field_id FROM scenes WHERE scene_id = ?1")
+        sqlx::query("SELECT field_id FROM scenes WHERE scene_id = $1")
             .bind(scene_id)
             .fetch_optional(&state.pool)
             .await
@@ -12281,7 +12303,7 @@ async fn persist_recommendation_annotations(
     recommendation_id: &str,
     annotation_ids: &[String],
 ) -> AppResult<()> {
-    sqlx::query("DELETE FROM recommendation_annotations WHERE recommendation_id = ?1")
+    sqlx::query("DELETE FROM recommendation_annotations WHERE recommendation_id = $1")
         .bind(recommendation_id)
         .execute(&state.pool)
         .await
@@ -12291,7 +12313,7 @@ async fn persist_recommendation_annotations(
         sqlx::query(
             r#"
             INSERT INTO recommendation_annotations (recommendation_id, annotation_id)
-            VALUES (?1, ?2)
+            VALUES ($1, $2)
             "#,
         )
         .bind(recommendation_id)
@@ -12538,13 +12560,13 @@ async fn enforce_report_owner(
         return Ok(());
     };
     let owner = if let Some(field_id) = report.field_id.as_deref() {
-        sqlx::query_scalar::<_, String>("SELECT owner FROM fields WHERE field_id = ?1")
+        sqlx::query_scalar::<_, String>("SELECT owner FROM fields WHERE field_id = $1")
             .bind(field_id)
             .fetch_optional(&state.pool)
             .await
             .map_err(Error::from)?
     } else {
-        sqlx::query_scalar::<_, String>("SELECT owner FROM scenes WHERE scene_id = ?1")
+        sqlx::query_scalar::<_, String>("SELECT owner FROM scenes WHERE scene_id = $1")
             .bind(&report.scene_id)
             .fetch_optional(&state.pool)
             .await
@@ -12804,7 +12826,7 @@ fn escape_html(value: &str) -> String {
 }
 
 async fn scene_exists(state: &AppState, scene_id: &str) -> AppResult<bool> {
-    let scene_in_db = sqlx::query("SELECT 1 FROM scenes WHERE scene_id = ?1 LIMIT 1")
+    let scene_in_db = sqlx::query("SELECT 1 FROM scenes WHERE scene_id = $1 LIMIT 1")
         .bind(scene_id)
         .fetch_optional(&state.pool)
         .await
@@ -12821,7 +12843,7 @@ async fn scene_exists(state: &AppState, scene_id: &str) -> AppResult<bool> {
 }
 
 async fn load_scene_metadata(
-    scene_row: Option<&sqlx::sqlite::SqliteRow>,
+    scene_row: Option<&crate::db::DbRow>,
     scene_dir: &FsPath,
 ) -> AppResult<Option<MultispectralImage>> {
     if let Some(row) = scene_row {

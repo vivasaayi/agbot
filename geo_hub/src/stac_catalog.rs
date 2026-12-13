@@ -304,6 +304,7 @@ pub async fn collection_summaries(
         "#,
         catalog::VISIBLE_PRODUCT
     );
+    let sql = crate::db::parameters(&sql);
     let rows = sqlx::query(&sql)
         .bind(org)
         .bind(org)
@@ -660,6 +661,7 @@ pub async fn load_input_edges(
         "#,
         catalog::VISIBLE_PRODUCT
     );
+    let sql = crate::db::parameters(&sql);
     let mut query = sqlx::query(&sql).bind(org).bind(org).bind(org);
     for id in product_ids {
         query = query.bind(id);

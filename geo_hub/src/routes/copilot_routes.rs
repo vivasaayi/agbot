@@ -37,7 +37,7 @@ pub async fn list_copilot_conversations(
         r#"
         SELECT conversation_id, field_id, created_at
         FROM copilot_conversations
-        WHERE field_id = ?1
+        WHERE field_id = $1
         ORDER BY created_at ASC, conversation_id ASC
         "#,
     )
@@ -83,7 +83,7 @@ pub async fn list_copilot_turns(
         r#"
         SELECT conversation_id, field_id, turn_id, role, created_at
         FROM copilot_turns
-        WHERE conversation_id = ?1
+        WHERE conversation_id = $1
         ORDER BY created_at ASC, rowid ASC
         "#,
     )

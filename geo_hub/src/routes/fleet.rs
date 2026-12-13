@@ -27,10 +27,9 @@ pub async fn enroll_fleet_node(
 
     let result = sqlx::query(
         r#"
-        INSERT OR IGNORE INTO fleet_nodes
+        INSERT INTO fleet_nodes
             (node_id, hardware_id, kind, capabilities_json, owner_org_id, runtime_mode, enrolled_at, status)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING"#,
     )
     .bind(&record.node_id)
     .bind(&record.hardware_id)
@@ -67,7 +66,7 @@ pub async fn list_fleet_nodes(
             r#"
             SELECT node_id, hardware_id, kind, capabilities_json, owner_org_id, runtime_mode, enrolled_at, status
             FROM fleet_nodes
-            WHERE owner_org_id = ?1
+            WHERE owner_org_id = $1
             ORDER BY enrolled_at DESC, node_id ASC
             "#,
         )
@@ -145,9 +144,9 @@ pub async fn list_tractors(
         SELECT tractor_id, org_id, field_id, capabilities_json, implement_ref_json, status,
                registered_at, updated_at
         FROM tractor_vehicles
-        WHERE (?1 IS NULL OR org_id = ?1)
-          AND (?2 IS NULL OR field_id = ?2)
-          AND (?3 IS NULL OR status = ?3)
+        WHERE ($1 IS NULL OR org_id = $1)
+          AND ($2 IS NULL OR field_id = $2)
+          AND ($3 IS NULL OR status = $3)
         ORDER BY tractor_id ASC
         "#,
     )

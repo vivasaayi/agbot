@@ -36,8 +36,8 @@ pub async fn list_plugins(
         r#"
         SELECT COUNT(*)
         FROM plugin_registrations
-        WHERE (?1 IS NULL OR kind = ?1)
-          AND (?2 IS NULL OR status = ?2)
+        WHERE ($1 IS NULL OR kind = $1)
+          AND ($2 IS NULL OR status = $2)
         "#,
     )
     .bind(&kind)
@@ -51,10 +51,10 @@ pub async fn list_plugins(
         SELECT plugin_id, name, version, kind, host_api_version, capabilities_json, entrypoint,
                status
         FROM plugin_registrations
-        WHERE (?1 IS NULL OR kind = ?1)
-          AND (?2 IS NULL OR status = ?2)
+        WHERE ($1 IS NULL OR kind = $1)
+          AND ($2 IS NULL OR status = $2)
         ORDER BY updated_at DESC, plugin_id ASC
-        LIMIT ?3 OFFSET ?4
+        LIMIT $3 OFFSET $4
         "#,
     )
     .bind(kind)

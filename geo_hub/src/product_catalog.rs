@@ -63,7 +63,7 @@ pub async fn publish_product(
             product_id, scene_id, field_id, season_id, kind, path,
             spatial_ref_json, source_image_ids_json, source_scan_ids_json, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, datetime('now'))
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, datetime('now'))
         ON CONFLICT(scene_id, kind) DO UPDATE SET
             product_id = excluded.product_id,
             field_id = excluded.field_id,
@@ -193,7 +193,7 @@ pub async fn publish_georeferenced_product(
             width_px, height_px, gsd_m_per_px,
             spatial_ref_json, source_image_ids_json, source_scan_ids_json, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, datetime('now'))
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, datetime('now'))
         ON CONFLICT(scene_id, kind) DO UPDATE SET
             product_id = excluded.product_id,
             field_id = excluded.field_id,
@@ -263,7 +263,7 @@ async fn load_publication_context(
         SELECT s.scene_id, s.field_id, s.season_id, s.metadata_json, sr.spatial_ref_json
         FROM scenes s
         LEFT JOIN scene_spatial_refs sr ON sr.scene_id = s.scene_id
-        WHERE s.scene_id = ?1
+        WHERE s.scene_id = $1
         "#,
     )
     .bind(scene_id)

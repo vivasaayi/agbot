@@ -332,9 +332,9 @@ pub async fn list_content_items_by_tag(
                c.current_version, c.created_at, c.updated_at
         FROM cms_contents c
         JOIN cms_content_tags t ON t.content_id = c.content_id
-        WHERE c.org_id = ?1
-          AND t.kind = ?2
-          AND t.value = ?3
+        WHERE c.org_id = $1
+          AND t.kind = $2
+          AND t.value = $3
         ORDER BY c.created_at ASC, c.content_id ASC
         "#,
     )
@@ -454,9 +454,9 @@ pub async fn list_content_items(
         SELECT content_id, content_type, author_id, org_id, status, current_version,
                created_at, updated_at
         FROM cms_contents
-        WHERE org_id = ?1
-          AND (?2 IS NULL OR content_type = ?2)
-          AND (?3 IS NULL OR status = ?3)
+        WHERE org_id = $1
+          AND ($2 IS NULL OR content_type = $2)
+          AND ($3 IS NULL OR status = $3)
         ORDER BY created_at ASC, content_id ASC
         "#,
     )

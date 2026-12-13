@@ -1,0 +1,5 @@
+# The Mac integration adapter owns this socket volume.
+volumes:
+  socket:
+    external: true
+    name: agbot-staging_gis_socket

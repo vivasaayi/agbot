@@ -166,7 +166,7 @@ pub(crate) fn scale_modis_ndvi(raw: &[f32], nodata: Option<f32>) -> Vec<f32> {
 /// geometry (Polygon / MultiPolygon). Returns the envelope of every coordinate.
 async fn field_bbox(pool: &DbPool, field_id: &str) -> Result<GeoBounds, ModisError> {
     let boundary_json: Option<String> =
-        sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id = ?")
+        sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id = $1")
             .bind(field_id)
             .fetch_optional(pool)
             .await?
@@ -402,12 +402,11 @@ pub async fn ingest_modis_ndvi_with_resolver(
             let metric = satellite_metric("ndvi", stat);
             let result = sqlx::query(
                 r#"
-                INSERT OR IGNORE INTO time_series_points (
+                INSERT INTO time_series_points (
                     entity_ref, metric, t, value_kind, scalar_value, source_ref,
                     created_at, metadata_json
                 )
-                VALUES (?1, ?2, ?3, 'scalar', ?4, ?5, ?6, ?7)
-                "#,
+                VALUES ($1, $2, $3, 'scalar', $4, $5, $6, $7) ON CONFLICT DO NOTHING"#,
             )
             .bind(&entity_ref)
             .bind(&metric)

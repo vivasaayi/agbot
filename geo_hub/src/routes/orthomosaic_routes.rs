@@ -34,7 +34,7 @@ pub async fn ingest_orthomosaic_frame_set(
         r#"
         INSERT INTO orthomosaic_frame_sets
             (frame_set_id, scene_id, field_id, season_id, frames_json, crs_hint, created_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&record.frame_set_id)
@@ -62,7 +62,7 @@ pub async fn list_orthomosaic_frame_sets(
             r#"
             SELECT frame_set_id, scene_id, field_id, season_id, frames_json, crs_hint, created_at
             FROM orthomosaic_frame_sets
-            WHERE scene_id = ?1 AND field_id = ?2
+            WHERE scene_id = $1 AND field_id = $2
             ORDER BY created_at DESC, frame_set_id ASC
             "#,
         )
@@ -75,7 +75,7 @@ pub async fn list_orthomosaic_frame_sets(
             r#"
             SELECT frame_set_id, scene_id, field_id, season_id, frames_json, crs_hint, created_at
             FROM orthomosaic_frame_sets
-            WHERE scene_id = ?1
+            WHERE scene_id = $1
             ORDER BY created_at DESC, frame_set_id ASC
             "#,
         )
@@ -87,7 +87,7 @@ pub async fn list_orthomosaic_frame_sets(
             r#"
             SELECT frame_set_id, scene_id, field_id, season_id, frames_json, crs_hint, created_at
             FROM orthomosaic_frame_sets
-            WHERE field_id = ?1
+            WHERE field_id = $1
             ORDER BY created_at DESC, frame_set_id ASC
             "#,
         )
@@ -136,7 +136,7 @@ pub async fn submit_orthomosaic_reconstruction(
         r#"
         INSERT INTO orthomosaic_reconstructions
             (recon_id, frame_set_id, params_json, status, failure_reason, created_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         "#,
     )
     .bind(&record.recon_id)
@@ -182,8 +182,8 @@ pub async fn update_orthomosaic_reconstruction_status(
     sqlx::query(
         r#"
         UPDATE orthomosaic_reconstructions
-        SET status = ?2, failure_reason = ?3, updated_at = ?4
-        WHERE recon_id = ?1
+        SET status = $2, failure_reason = $3, updated_at = $4
+        WHERE recon_id = $1
         "#,
     )
     .bind(&updated.recon_id)
@@ -281,7 +281,7 @@ pub async fn apply_orthomosaic_publish_gate(
         .map(|value| value.to_ascii_lowercase())
         .ok_or_else(|| AppError::BadRequest("product kind is required".to_string()))?;
     let product_exists: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM products WHERE scene_id = ?1 AND lower(kind) = lower(?2)",
+        "SELECT COUNT(*) FROM products WHERE scene_id = $1 AND lower(kind) = lower($2)",
     )
     .bind(&scene_id)
     .bind(&kind)
@@ -304,11 +304,11 @@ pub async fn apply_orthomosaic_publish_gate(
     sqlx::query(
         r#"
         UPDATE products
-        SET publish_status = ?3,
-            qa_report_ref = ?4,
-            provenance_hash = ?5,
-            downstream_consumers_json = ?6
-        WHERE scene_id = ?1 AND lower(kind) = lower(?2)
+        SET publish_status = $3,
+            qa_report_ref = $4,
+            provenance_hash = $5,
+            downstream_consumers_json = $6
+        WHERE scene_id = $1 AND lower(kind) = lower($2)
         "#,
     )
     .bind(&scene_id)

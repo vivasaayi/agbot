@@ -486,7 +486,7 @@ async fn execute_backfill_enumerate(
     // Field boundary -> WGS84 search envelope + derive AOI (same contract
     // as the discover handler).
     let boundary_json: Option<(String,)> =
-        match sqlx::query_as("SELECT boundary_json FROM fields WHERE field_id = ?")
+        match sqlx::query_as("SELECT boundary_json FROM fields WHERE field_id = $1")
             .bind(&run.field_id)
             .fetch_optional(&ctx.pool)
             .await
@@ -684,7 +684,7 @@ async fn execute_discover(ctx: &PipelineWorkerContext, job: &PipelineJob) -> Job
 
     // Field boundary -> WGS84 search envelope + derive AOI.
     let boundary_json: Option<(String,)> =
-        match sqlx::query_as("SELECT boundary_json FROM fields WHERE field_id = ?")
+        match sqlx::query_as("SELECT boundary_json FROM fields WHERE field_id = $1")
             .bind(&payload.field_id)
             .fetch_optional(&ctx.pool)
             .await
@@ -1892,7 +1892,7 @@ async fn field_index_series(
     let rows: Vec<(String, f64, String)> = sqlx::query_as(
         r#"
         SELECT t, scalar_value, source_ref FROM time_series_points
-        WHERE entity_ref = ? AND metric = ? AND t <= ?
+        WHERE entity_ref = $1 AND metric = $2 AND t <= $3
         ORDER BY t ASC
         "#,
     )
@@ -1923,7 +1923,7 @@ async fn product_area_m2(pool: &DbPool, product_id: &str) -> f32 {
     };
     if let Some(field_id) = product.field_id.as_deref() {
         let boundary: Option<String> =
-            sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id=?")
+            sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id=$1")
                 .bind(field_id)
                 .fetch_optional(pool)
                 .await

@@ -333,7 +333,7 @@ fn is_retryable_ingest_error(err: &IngestStepError) -> bool {
 
 async fn next_ingest_attempt_number(pool: &DbPool, scene_id: &str) -> Result<usize> {
     let next = sqlx::query_scalar::<_, Option<i64>>(
-        "SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM scene_ingest_attempts WHERE scene_id = ?1",
+        "SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM scene_ingest_attempts WHERE scene_id = $1",
     )
     .bind(scene_id)
     .fetch_one(pool)
@@ -352,7 +352,7 @@ async fn record_ingest_attempt_started(
         INSERT INTO scene_ingest_attempts (
             scene_id, attempt_number, status, reason_code, started_at, finished_at
         )
-        VALUES (?1, ?2, ?3, NULL, datetime('now'), NULL)
+        VALUES ($1, $2, $3, NULL, datetime('now'), NULL)
         ON CONFLICT(scene_id, attempt_number) DO UPDATE SET
             status = excluded.status,
             reason_code = NULL,
@@ -378,8 +378,8 @@ async fn record_ingest_attempt_finished(
     sqlx::query(
         r#"
         UPDATE scene_ingest_attempts
-        SET status = ?3, reason_code = ?4, finished_at = datetime('now')
-        WHERE scene_id = ?1 AND attempt_number = ?2
+        SET status = $3, reason_code = $4, finished_at = datetime('now')
+        WHERE scene_id = $1 AND attempt_number = $2
         "#,
     )
     .bind(scene_id)
@@ -399,7 +399,7 @@ pub async fn load_ingest_attempts(
         r#"
         SELECT scene_id, attempt_number, status, reason_code, started_at, finished_at
         FROM scene_ingest_attempts
-        WHERE scene_id = ?1
+        WHERE scene_id = $1
         ORDER BY attempt_number ASC
         "#,
     )
@@ -461,7 +461,7 @@ pub async fn load_ingest_health(pool: &DbPool) -> Result<SceneIngestHealth> {
     })
 }
 
-fn count_column(row: &sqlx::sqlite::SqliteRow, name: &str) -> usize {
+fn count_column(row: &crate::db::DbRow, name: &str) -> usize {
     row.get::<i64, _>(name).max(0) as usize
 }
 
@@ -532,7 +532,7 @@ async fn ingest_landsat_inner(
     sqlx::query(
         r#"
         INSERT INTO scenes (scene_id, owner, sensor, acquired_at, data_path, metadata_json, cloud_cover, created_at)
-        VALUES (?1, ?2, 'landsat8', ?3, ?4, ?5, NULL, datetime('now'))
+        VALUES ($1, $2, 'landsat8', $3, $4, $5, NULL, datetime('now'))
         ON CONFLICT(scene_id) DO UPDATE SET owner = excluded.owner,
                                           metadata_json = excluded.metadata_json,
                                           data_path = excluded.data_path,
@@ -645,7 +645,7 @@ pub async fn load_ingest_record(
         r#"
         SELECT scene_id, status, status_reason, ingested_at, acquisition_date, coverage_fraction, source_path
         FROM scene_ingests
-        WHERE scene_id = ?1
+        WHERE scene_id = $1
         "#,
     )
     .bind(scene_id)
@@ -675,7 +675,7 @@ pub async fn load_scene_spatial_ref(
         r#"
         SELECT spatial_ref_json
         FROM scene_spatial_refs
-        WHERE scene_id = ?1
+        WHERE scene_id = $1
         "#,
     )
     .bind(scene_id)
@@ -717,7 +717,7 @@ async fn store_scene_spatial_ref(
             scene_id, spatial_ref_json, crs, min_lon, min_lat, max_lon, max_lat,
             resolution_x, resolution_y, geo_transform_json, asserted_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, datetime('now'))
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, datetime('now'))
         ON CONFLICT(scene_id) DO UPDATE SET
             spatial_ref_json = excluded.spatial_ref_json,
             crs = excluded.crs,
@@ -764,7 +764,7 @@ async fn record_ingest_status(
             scene_id, status, status_reason, ingested_at, acquisition_date,
             coverage_fraction, source_path, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, datetime('now'))
+        VALUES ($1, $2, $3, $4, $5, $6, $7, datetime('now'))
         ON CONFLICT(scene_id) DO UPDATE SET
             status = excluded.status,
             status_reason = excluded.status_reason,
@@ -800,15 +800,15 @@ async fn cleanup_failed_ingest(pool: &DbPool, scene_id: &str, scene_dir: &Path) 
     if fs::try_exists(scene_dir).await.unwrap_or(false) {
         fs::remove_dir_all(scene_dir).await?;
     }
-    sqlx::query("DELETE FROM products WHERE scene_id = ?1")
+    sqlx::query("DELETE FROM products WHERE scene_id = $1")
         .bind(scene_id)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM scene_spatial_refs WHERE scene_id = ?1")
+    sqlx::query("DELETE FROM scene_spatial_refs WHERE scene_id = $1")
         .bind(scene_id)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM scenes WHERE scene_id = ?1")
+    sqlx::query("DELETE FROM scenes WHERE scene_id = $1")
         .bind(scene_id)
         .execute(pool)
         .await?;
@@ -823,7 +823,7 @@ pub async fn ensure_product(pool: &DbPool, scene_id: &str, kind: &str) -> Result
 
     info!(scene = scene_id, kind, "generating product");
 
-    let row = sqlx::query("SELECT data_path, metadata_json FROM scenes WHERE scene_id = ?1")
+    let row = sqlx::query("SELECT data_path, metadata_json FROM scenes WHERE scene_id = $1")
         .bind(scene_id)
         .fetch_one(pool)
         .await?;
@@ -896,7 +896,7 @@ pub async fn ensure_product(pool: &DbPool, scene_id: &str, kind: &str) -> Result
 }
 
 async fn existing_product(pool: &DbPool, scene_id: &str, kind: &str) -> Result<Option<PathBuf>> {
-    let row = sqlx::query("SELECT path FROM products WHERE scene_id = ?1 AND kind = ?2")
+    let row = sqlx::query("SELECT path FROM products WHERE scene_id = $1 AND kind = $2")
         .bind(scene_id)
         .bind(kind)
         .fetch_optional(pool)

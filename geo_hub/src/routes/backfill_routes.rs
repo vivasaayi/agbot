@@ -68,7 +68,7 @@ impl IntoResponse for BackfillRouteError {
 }
 
 async fn field_exists(pool: &crate::db::DbPool, field_id: &str) -> Result<bool, BackfillError> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT field_id FROM fields WHERE field_id = ?")
+    let row: Option<(String,)> = sqlx::query_as("SELECT field_id FROM fields WHERE field_id = $1")
         .bind(field_id)
         .fetch_optional(pool)
         .await?;

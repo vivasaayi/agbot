@@ -112,14 +112,19 @@ async fn intersect(
     } else {
         ("fields", "field_id", "boundary")
     };
-    let revision = sqlx::query_scalar::<_, String>(
-        "SELECT revision FROM agbot.spatial_revisions WHERE org_id=$1 AND layer=$2",
-    )
-    .bind(org)
-    .bind(table)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let sql=format!("SELECT {id} FROM agbot.{table} WHERE org_id=$1 AND ST_Intersects({geom},ST_MakeEnvelope($2,$3,$4,$5,4326)) AND ($6::text IS NULL OR {id}>$6) ORDER BY {id} LIMIT $7");
+    let schema = if cfg!(feature = "hosted") {
+        "hosted"
+    } else {
+        "agbot"
+    };
+    let revision_sql =
+        format!("SELECT revision FROM {schema}.spatial_revisions WHERE org_id=$1 AND layer=$2");
+    let revision = sqlx::query_scalar::<_, String>(&revision_sql)
+        .bind(org)
+        .bind(table)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let sql=format!("SELECT {id} FROM {schema}.{table} WHERE org_id=$1 AND ST_Intersects({geom},ST_MakeEnvelope($2,$3,$4,$5,4326)) AND ($6::text IS NULL OR {id}>$6) ORDER BY {id} LIMIT $7");
     let ids = sqlx::query_scalar(&sql)
         .bind(org)
         .bind(bounds[0])
@@ -183,7 +188,7 @@ pub(crate) async fn search(
             .as_deref()
             .filter(|v| !v.is_empty())
             .ok_or_else(|| AppError::BadRequest("field_id required for rasters".into()))?;
-        sqlx::query("SELECT 1 FROM fields WHERE field_id=? AND owner=?")
+        sqlx::query("SELECT 1 FROM fields WHERE field_id=$1 AND owner=$2")
             .bind(field)
             .bind(org)
             .fetch_optional(&state.pool)
@@ -212,7 +217,7 @@ pub(crate) async fn search(
     };
     let mut local = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let current = sqlx::query_scalar::<_, String>(
-        "SELECT revision FROM spatial_revisions WHERE org_id=? AND layer=?",
+        "SELECT revision FROM spatial_revisions WHERE org_id=$1 AND layer=$2",
     )
     .bind(org)
     .bind(if products { "products" } else { "fields" })
@@ -229,8 +234,9 @@ pub(crate) async fn search(
     } else {
         "SELECT f.field_id FROM json_each(?) j JOIN fields f ON f.field_id=j.value WHERE f.owner=? ORDER BY j.key".into()
     };
+    let sql = crate::db::parameters(&sql);
     let mut query = sqlx::query_scalar::<_, String>(&sql)
-        .bind(sqlx::types::Json(&ids))
+        .bind(serde_json::to_string(&ids).map_err(anyhow::Error::from)?)
         .bind(org);
     if products {
         query = query.bind(org).bind(org);

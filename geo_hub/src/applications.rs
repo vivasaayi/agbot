@@ -176,11 +176,21 @@ pub async fn record_run(
 
         sqlx::query(
             r#"
-            INSERT OR REPLACE INTO application_findings
+            INSERT INTO application_findings
                 (finding_id, run_id, app_id, field_id, kind, severity, confidence,
                  zone_geometry_json, metrics_json, evidence_refs_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            "#,
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (finding_id) DO UPDATE SET
+            run_id=excluded.run_id,
+            app_id=excluded.app_id,
+            field_id=excluded.field_id,
+            kind=excluded.kind,
+            severity=excluded.severity,
+            confidence=excluded.confidence,
+            zone_geometry_json=excluded.zone_geometry_json,
+            metrics_json=excluded.metrics_json,
+            evidence_refs_json=excluded.evidence_refs_json,
+            created_at=excluded.created_at"#,
         )
         .bind(&finding_id)
         .bind(&run_id)
@@ -221,12 +231,23 @@ pub async fn record_run(
 
     sqlx::query(
         r#"
-        INSERT OR REPLACE INTO application_runs
+        INSERT INTO application_runs
             (run_id, app_id, org_id, field_id, input_product_ids_json, params_json,
              params_digest, status, output_finding_ids_json, output_recommendation_ids_json,
              provenance_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', ?, '[]', ?, ?)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'completed', $8, '[]', $9, $10)
+        ON CONFLICT (run_id) DO UPDATE SET
+            app_id=excluded.app_id,
+            org_id=excluded.org_id,
+            field_id=excluded.field_id,
+            input_product_ids_json=excluded.input_product_ids_json,
+            params_json=excluded.params_json,
+            params_digest=excluded.params_digest,
+            status=excluded.status,
+            output_finding_ids_json=excluded.output_finding_ids_json,
+            output_recommendation_ids_json=excluded.output_recommendation_ids_json,
+            provenance_id=excluded.provenance_id,
+            created_at=excluded.created_at"#,
     )
     .bind(&run_id)
     .bind(app_id)
@@ -274,7 +295,7 @@ pub async fn get_run(
     run_id: &str,
 ) -> Result<Option<ApplicationRunRecord>, ApplicationError> {
     use sqlx::Row;
-    let Some(row) = sqlx::query("SELECT * FROM application_runs WHERE run_id = ?")
+    let Some(row) = sqlx::query("SELECT * FROM application_runs WHERE run_id = $1")
         .bind(run_id)
         .fetch_optional(pool)
         .await?
@@ -306,7 +327,7 @@ pub async fn list_field_findings(
 ) -> Result<Vec<StoredFinding>, ApplicationError> {
     use sqlx::Row;
     let rows = sqlx::query(
-        "SELECT * FROM application_findings WHERE field_id = ? ORDER BY created_at DESC",
+        "SELECT * FROM application_findings WHERE field_id = $1 ORDER BY created_at DESC",
     )
     .bind(field_id)
     .fetch_all(pool)

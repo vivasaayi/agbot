@@ -101,7 +101,7 @@ pub async fn register_source(pool: &DbPool, ingest: &NormalizedIngest) -> Result
 }
 
 async fn register_source_on(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut crate::db::DbConnection,
     ingest: &NormalizedIngest,
 ) -> Result<(), IngestError> {
     if !VALID_SOURCE_KINDS.contains(&ingest.source_kind.as_str()) {
@@ -123,7 +123,7 @@ async fn register_source_on(
         r#"
         INSERT INTO catalog_sources
             (source_id, source_kind, platform, sensor, config_json, status, registered_at)
-        VALUES (?, ?, ?, ?, ?, 'active', ?)
+        VALUES ($1, $2, $3, $4, $5, 'active', $6)
         ON CONFLICT(source_id) DO UPDATE SET
             source_kind = excluded.source_kind,
             platform = excluded.platform,
@@ -172,7 +172,7 @@ pub async fn register_source_stub(
 /// Upsert the scene into the `scenes` table (the durable scene record read by
 /// the legacy scene/tile routes).
 async fn upsert_scene(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut crate::db::DbConnection,
     scene: &IngestScene,
 ) -> Result<(), IngestError> {
     let owner = scene
@@ -183,7 +183,7 @@ async fn upsert_scene(
         r#"
         INSERT INTO scenes
             (scene_id, owner, sensor, acquired_at, data_path, metadata_json, cloud_cover, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        VALUES ($1, $2, $3, $4, $5, $6, $7, datetime('now'))
         ON CONFLICT(scene_id) DO UPDATE SET
             owner = excluded.owner,
             sensor = excluded.sensor,
@@ -222,7 +222,7 @@ pub async fn commit_ingest(
 }
 
 async fn commit_in_transaction(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     ingest: &NormalizedIngest,
     actor: &ActorIdentity,
     created_at: &str,
@@ -310,9 +310,9 @@ pub async fn commit_drone_ingest(
     manifest.validate()?;
     let (manifest, dir) = crate::drone_storage::stage(data_root.to_owned(), manifest).await?;
     let mut tx = pool.begin().await?;
-    let inserted=sqlx::query("INSERT INTO drone_sessions(session_id,scene_id) VALUES(?,?) ON CONFLICT(session_id) DO NOTHING")
+    let inserted=sqlx::query("INSERT INTO drone_sessions(session_id,scene_id) VALUES($1,$2) ON CONFLICT(session_id) DO NOTHING")
         .bind(&manifest.session_id).bind(&manifest.scene.scene_id).execute(&mut *tx).await?;
-    if inserted.rows_affected()!=1 || sqlx::query("SELECT 1 FROM scenes WHERE scene_id=? UNION ALL SELECT 1 FROM catalog_sources WHERE source_id=? AND source_kind<>'drone' LIMIT 1")
+    if inserted.rows_affected()!=1 || sqlx::query("SELECT 1 FROM scenes WHERE scene_id=$1 UNION ALL SELECT 1 FROM catalog_sources WHERE source_id=$2 AND source_kind<>'drone' LIMIT 1")
         .bind(&manifest.scene.scene_id).bind(&manifest.source_id).fetch_optional(&mut *tx).await?.is_some(){
         return Err(IngestError::DuplicateSession(manifest.session_id));
     }

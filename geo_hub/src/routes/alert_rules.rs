@@ -37,8 +37,8 @@ pub async fn list_alert_rules(
             SELECT rule_id, version, event_type, subject_ref, severity, channels_json, status,
                    created_at, updated_at
             FROM alert_rules
-            WHERE (?1 IS NULL OR status = ?1)
-              AND (?2 IS NULL OR event_type = ?2)
+            WHERE ($1 IS NULL OR status = $1)
+              AND ($2 IS NULL OR event_type = $2)
             ORDER BY rule_id ASC, version ASC
             "#,
         )
@@ -59,8 +59,8 @@ pub async fn list_alert_rules(
                 GROUP BY rule_id
             ) AS latest
               ON latest.rule_id = rules.rule_id AND latest.version = rules.version
-            WHERE (?1 IS NULL OR rules.status = ?1)
-              AND (?2 IS NULL OR rules.event_type = ?2)
+            WHERE ($1 IS NULL OR rules.status = $1)
+              AND ($2 IS NULL OR rules.event_type = $2)
             ORDER BY rules.updated_at DESC, rules.rule_id ASC
             "#,
         )
@@ -88,7 +88,7 @@ pub async fn get_alert_rule_versions(
         SELECT rule_id, version, event_type, subject_ref, severity, channels_json, status,
                created_at, updated_at
         FROM alert_rules
-        WHERE rule_id = ?1
+        WHERE rule_id = $1
         ORDER BY version ASC
         "#,
     )
@@ -189,7 +189,7 @@ pub async fn list_alert_rule_subscriptions(
         r#"
         SELECT subscription_id, rule_id, recipient_id, recipient_role, channels_json, created_at
         FROM alert_rule_subscriptions
-        WHERE rule_id = ?1
+        WHERE rule_id = $1
         ORDER BY created_at ASC, subscription_id ASC
         "#,
     )
@@ -230,11 +230,11 @@ pub async fn list_fired_alerts(
         r#"
         SELECT COUNT(*)
         FROM alert_fired_alerts
-        WHERE (?1 IS NULL OR source_domain = ?1)
-          AND (?2 IS NULL OR field_id = ?2)
-          AND (?3 IS NULL OR severity = ?3)
-          AND (?4 IS NULL OR fired_at >= ?4)
-          AND (?5 IS NULL OR fired_at <= ?5)
+        WHERE ($1 IS NULL OR source_domain = $1)
+          AND ($2 IS NULL OR field_id = $2)
+          AND ($3 IS NULL OR severity = $3)
+          AND ($4 IS NULL OR fired_at >= $4)
+          AND ($5 IS NULL OR fired_at <= $5)
         "#,
     )
     .bind(&source_domain)
@@ -251,13 +251,13 @@ pub async fn list_fired_alerts(
         SELECT alert_id, matched_rule_id, source_event_ref, source_domain, event_type, subject_ref,
                field_id, evidence_refs_json, severity, channels_json, fired_at, explanation
         FROM alert_fired_alerts
-        WHERE (?1 IS NULL OR source_domain = ?1)
-          AND (?2 IS NULL OR field_id = ?2)
-          AND (?3 IS NULL OR severity = ?3)
-          AND (?4 IS NULL OR fired_at >= ?4)
-          AND (?5 IS NULL OR fired_at <= ?5)
+        WHERE ($1 IS NULL OR source_domain = $1)
+          AND ($2 IS NULL OR field_id = $2)
+          AND ($3 IS NULL OR severity = $3)
+          AND ($4 IS NULL OR fired_at >= $4)
+          AND ($5 IS NULL OR fired_at <= $5)
         ORDER BY fired_at DESC, alert_id ASC
-        LIMIT ?6 OFFSET ?7
+        LIMIT $6 OFFSET $7
         "#,
     )
     .bind(source_domain)
@@ -295,7 +295,7 @@ pub async fn get_fired_alert(
         SELECT alert_id, matched_rule_id, source_event_ref, source_domain, event_type, subject_ref,
                field_id, evidence_refs_json, severity, channels_json, fired_at, explanation
         FROM alert_fired_alerts
-        WHERE alert_id = ?1
+        WHERE alert_id = $1
         "#,
     )
     .bind(alert_id)

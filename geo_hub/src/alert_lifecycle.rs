@@ -69,7 +69,7 @@ pub async fn load_lifecycle(
     alert_id: &str,
 ) -> Result<Option<AlertLifecycleRecord>, AlertLifecycleError> {
     use sqlx::Row;
-    let Some(row) = sqlx::query("SELECT * FROM alert_lifecycle WHERE alert_id = ?")
+    let Some(row) = sqlx::query("SELECT * FROM alert_lifecycle WHERE alert_id = $1")
         .bind(alert_id)
         .fetch_optional(pool)
         .await?
@@ -123,10 +123,15 @@ async fn save_lifecycle(
     })?;
     sqlx::query(
         r#"
-        INSERT OR REPLACE INTO alert_lifecycle
+        INSERT INTO alert_lifecycle
             (alert_id, source_event_ref, state, fired_at, transitions_json, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        "#,
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (alert_id) DO UPDATE SET
+            source_event_ref=excluded.source_event_ref,
+            state=excluded.state,
+            fired_at=excluded.fired_at,
+            transitions_json=excluded.transitions_json,
+            updated_at=excluded.updated_at"#,
     )
     .bind(&record.alert_id)
     .bind(&record.source_event_ref)

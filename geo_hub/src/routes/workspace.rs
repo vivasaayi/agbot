@@ -22,7 +22,7 @@ pub async fn list_scene_annotations(
         r#"
         SELECT annotation_id, scene_id, field_id, author, crs, audit_id, label, note, severity, geometry_json, created_at, updated_at
         FROM annotations
-        WHERE scene_id = ?1
+        WHERE scene_id = $1
         ORDER BY created_at ASC
         "#,
     )
@@ -54,7 +54,7 @@ pub async fn create_scene_annotation(
         INSERT INTO annotations (
             annotation_id, scene_id, field_id, author, crs, audit_id, label, note, severity, geometry_json, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         "#,
     )
     .bind(&annotation.annotation_id)
@@ -114,8 +114,8 @@ pub async fn update_scene_annotation(
     let result = sqlx::query(
         r#"
         UPDATE annotations
-        SET field_id = ?1, author = ?2, crs = ?3, audit_id = ?4, label = ?5, note = ?6, severity = ?7, geometry_json = ?8, updated_at = ?9
-        WHERE annotation_id = ?10 AND scene_id = ?11
+        SET field_id = $1, author = $2, crs = $3, audit_id = $4, label = $5, note = $6, severity = $7, geometry_json = $8, updated_at = $9
+        WHERE annotation_id = $10 AND scene_id = $11
         "#,
     )
     .bind(&updated.field_id)
@@ -147,7 +147,7 @@ pub async fn delete_scene_annotation(
         return Err(AppError::NotFound);
     }
 
-    let result = sqlx::query("DELETE FROM annotations WHERE annotation_id = ?1 AND scene_id = ?2")
+    let result = sqlx::query("DELETE FROM annotations WHERE annotation_id = $1 AND scene_id = $2")
         .bind(&annotation_id)
         .bind(&scene_id)
         .execute(&state.pool)
@@ -173,7 +173,7 @@ pub async fn list_scene_recommendations(
         r#"
         SELECT recommendation_id, scene_id, field_id, title, note, category, priority, status, evidence_refs_json, created_at, updated_at
         FROM recommendations
-        WHERE scene_id = ?1
+        WHERE scene_id = $1
         ORDER BY created_at DESC
         "#,
     )
@@ -220,7 +220,7 @@ pub async fn create_scene_recommendation(
         INSERT INTO recommendations (
             recommendation_id, scene_id, field_id, title, note, category, priority, status, evidence_refs_json, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         "#,
     )
     .bind(&recommendation.recommendation_id)
@@ -330,8 +330,8 @@ pub async fn update_scene_recommendation(
     let result = sqlx::query(
         r#"
         UPDATE recommendations
-        SET field_id = ?1, title = ?2, note = ?3, category = ?4, priority = ?5, status = ?6, evidence_refs_json = ?7, updated_at = ?8
-        WHERE recommendation_id = ?9 AND scene_id = ?10
+        SET field_id = $1, title = $2, note = $3, category = $4, priority = $5, status = $6, evidence_refs_json = $7, updated_at = $8
+        WHERE recommendation_id = $9 AND scene_id = $10
         "#,
     )
     .bind(&updated.field_id)
@@ -369,7 +369,7 @@ pub async fn delete_scene_recommendation(
     }
 
     let result =
-        sqlx::query("DELETE FROM recommendations WHERE recommendation_id = ?1 AND scene_id = ?2")
+        sqlx::query("DELETE FROM recommendations WHERE recommendation_id = $1 AND scene_id = $2")
             .bind(&recommendation_id)
             .bind(&scene_id)
             .execute(&state.pool)
@@ -395,7 +395,7 @@ pub async fn list_scene_reports(
         r#"
         SELECT report_id, scene_id, field_id, title, format, path, visibility, annotation_count, recommendation_count, created_at
         FROM reports
-        WHERE scene_id = ?1
+        WHERE scene_id = $1
         ORDER BY created_at DESC
         "#,
     )
@@ -427,7 +427,7 @@ pub async fn generate_scene_report(
         INSERT INTO reports (
             report_id, scene_id, field_id, title, format, path, visibility, annotation_count, recommendation_count, created_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         "#,
     )
     .bind(&report.report_id)
@@ -520,7 +520,7 @@ pub async fn create_report_share(
     sqlx::query(
         r#"
         INSERT INTO report_shares (share_token, report_id, scene_id, expires_at, revoked_at, created_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
     .bind(&share.share_token)
@@ -564,7 +564,7 @@ pub async fn portal_create_report_share(
         revoked_at: None,
         created_at: current_record_timestamp(),
     };
-    sqlx::query("INSERT INTO report_shares (share_token, report_id, scene_id, expires_at, revoked_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+    sqlx::query("INSERT INTO report_shares (share_token, report_id, scene_id, expires_at, revoked_at, created_at) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(&share.share_token).bind(&share.report_id).bind(&share.scene_id)
         .bind(&share.expires_at).bind(&share.revoked_at).bind(&share.created_at)
         .execute(&state.pool).await.map_err(Error::from)?;
@@ -585,8 +585,8 @@ pub async fn revoke_report_share(
     let result = sqlx::query(
         r#"
         UPDATE report_shares
-        SET revoked_at = COALESCE(revoked_at, ?1)
-        WHERE scene_id = ?2 AND report_id = ?3 AND share_token = ?4
+        SET revoked_at = COALESCE(revoked_at, $1)
+        WHERE scene_id = $2 AND report_id = $3 AND share_token = $4
         "#,
     )
     .bind(&revoked_at)
@@ -617,7 +617,7 @@ pub async fn portal_revoke_report_share(
         .await?
         .ok_or(AppError::NotFound)?;
     enforce_report_owner(&state, &OptionalPortalIdentity(Some(identity)), &report).await?;
-    let result = sqlx::query("UPDATE report_shares SET revoked_at = COALESCE(revoked_at, ?1) WHERE report_id = ?2 AND share_token = ?3")
+    let result = sqlx::query("UPDATE report_shares SET revoked_at = COALESCE(revoked_at, $1) WHERE report_id = $2 AND share_token = $3")
         .bind(current_record_timestamp()).bind(&report_id).bind(&share_token)
         .execute(&state.pool).await.map_err(Error::from)?;
     if result.rows_affected() == 0 {

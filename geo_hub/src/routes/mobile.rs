@@ -250,7 +250,7 @@ pub async fn mobile_analyze(
     sqlx::query(
         r#"
         INSERT INTO scenes (scene_id, owner, sensor, acquired_at, data_path, metadata_json, cloud_cover, created_at, field_id, season_id)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT(scene_id) DO UPDATE SET owner = excluded.owner,
                                           sensor = excluded.sensor,
                                           acquired_at = excluded.acquired_at,
@@ -788,7 +788,7 @@ async fn create_rgb_product(state: &AppState, scene_id: &str, scene_dir: &FsPath
     sqlx::query(
         r#"
         INSERT INTO products (scene_id, kind, path, created_at)
-        VALUES (?1, 'rgb', ?2, datetime('now'))
+        VALUES ($1, 'rgb', $2, datetime('now'))
         ON CONFLICT(scene_id, kind) DO UPDATE SET path = excluded.path,
                                                 width_px = NULL,
                                                 height_px = NULL,
@@ -881,7 +881,7 @@ async fn upsert_product_path(
     sqlx::query(
         r#"
         INSERT INTO products (scene_id, kind, path, created_at)
-        VALUES (?1, ?2, ?3, datetime('now'))
+        VALUES ($1, $2, $3, datetime('now'))
         ON CONFLICT(scene_id, kind) DO UPDATE SET path = excluded.path,
                                                 width_px = NULL,
                                                 height_px = NULL,

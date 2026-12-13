@@ -21,7 +21,7 @@ pub async fn pull_weather_forecast(
         .ok_or_else(|| AppError::BadRequest("weather field_id is required".to_string()))?;
     if let Some(org) = identity.org_id() {
         portal::owned_field(&state, org, &field_id).await?;
-    } else if !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM fields WHERE field_id=?)")
+    } else if !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM fields WHERE field_id=$1)")
         .bind(&field_id)
         .fetch_one(&state.pool)
         .await
@@ -36,7 +36,7 @@ pub async fn pull_weather_forecast(
         .ok_or_else(|| AppError::BadRequest("weather provider is required".to_string()))?;
     let live = provider.eq_ignore_ascii_case("open-meteo");
     if live {
-        let raw: String = sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id=?")
+        let raw: String = sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id=$1")
             .bind(&field_id)
             .fetch_one(&state.pool)
             .await
@@ -132,9 +132,9 @@ pub async fn list_weather_forecasts(
         r#"
         SELECT forecast_id, field_id, field_ref, valid_time, vars_json, source, fetched_at
         FROM weather_forecasts
-        WHERE (?1 IS NULL OR field_id = ?1)
-          AND (?2 IS NULL OR source = ?2)
-          AND (?3 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=?3))
+        WHERE ($1 IS NULL OR field_id = $1)
+          AND ($2 IS NULL OR source = $2)
+          AND ($3 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=$3))
         ORDER BY valid_time ASC, forecast_id ASC
         "#,
     )
@@ -162,9 +162,9 @@ pub async fn list_weather_fetch_failures(
         r#"
         SELECT failure_id, field_id, field_ref, source, fetched_at, reason
         FROM weather_fetch_failures
-        WHERE (?1 IS NULL OR field_id = ?1)
-          AND (?2 IS NULL OR source = ?2)
-          AND (?3 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=?3))
+        WHERE ($1 IS NULL OR field_id = $1)
+          AND ($2 IS NULL OR source = $2)
+          AND ($3 IS NULL OR field_id IN (SELECT field_id FROM fields WHERE owner=$3))
         ORDER BY fetched_at DESC, failure_id ASC
         "#,
     )

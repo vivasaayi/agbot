@@ -176,7 +176,7 @@ pub async fn create_proposal(
         INSERT INTO proposals
             (proposal_id, source_kind, source_id, field_id, title, action_category,
              priority, status, rationale, created_at, reviewed_by, reviewed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?, NULL, NULL)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'proposed', $8, $9, NULL, NULL)
         "#,
     )
     .bind(&proposal_id)
@@ -248,8 +248,8 @@ pub async fn decide(
     sqlx::query(
         r#"
         UPDATE proposals
-        SET status = ?, reviewed_by = ?, reviewed_at = ?
-        WHERE proposal_id = ?
+        SET status = $1, reviewed_by = $2, reviewed_at = $3
+        WHERE proposal_id = $4
         "#,
     )
     .bind(target.as_str())
@@ -264,7 +264,7 @@ pub async fn decide(
         .ok_or_else(|| ProposalError::NotFound(proposal_id.to_string()))
 }
 
-fn row_to_proposal(row: &sqlx::sqlite::SqliteRow) -> Result<Proposal, ProposalError> {
+fn row_to_proposal(row: &crate::db::DbRow) -> Result<Proposal, ProposalError> {
     use sqlx::Row;
     Ok(Proposal {
         proposal_id: row.get("proposal_id"),
@@ -287,7 +287,7 @@ pub async fn get_proposal(
     pool: &DbPool,
     proposal_id: &str,
 ) -> Result<Option<Proposal>, ProposalError> {
-    let Some(row) = sqlx::query("SELECT * FROM proposals WHERE proposal_id = ?")
+    let Some(row) = sqlx::query("SELECT * FROM proposals WHERE proposal_id = $1")
         .bind(proposal_id)
         .fetch_optional(pool)
         .await?
@@ -303,7 +303,7 @@ pub async fn list_field_proposals(
     field_id: &str,
 ) -> Result<Vec<Proposal>, ProposalError> {
     let rows = sqlx::query(
-        "SELECT * FROM proposals WHERE field_id = ? ORDER BY created_at DESC, proposal_id ASC",
+        "SELECT * FROM proposals WHERE field_id = $1 ORDER BY created_at DESC, proposal_id ASC",
     )
     .bind(field_id)
     .fetch_all(pool)

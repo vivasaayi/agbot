@@ -52,10 +52,9 @@ pub async fn ensure_bootstrap(pool: &DbPool, config: &BootstrapConfig) -> Result
     // the account row is what materialises the org.
     sqlx::query(
         r#"
-        INSERT OR IGNORE INTO marketplace_accounts
+        INSERT INTO marketplace_accounts
             (account_id, org_id, party_type, role_refs_json, status, created_at, updated_at)
-        VALUES (?1, ?2, 'farmer', '[]', 'active', ?3, ?3)
-        "#,
+        VALUES ($1, $2, 'farmer', '[]', 'active', $3, $3) ON CONFLICT DO NOTHING"#,
     )
     .bind(&config.account_id)
     .bind(&config.org_id)
@@ -68,10 +67,9 @@ pub async fn ensure_bootstrap(pool: &DbPool, config: &BootstrapConfig) -> Result
     // repeat with the same plaintext is ignored rather than duplicated.
     sqlx::query(
         r#"
-        INSERT OR IGNORE INTO portal_access_codes
+        INSERT INTO portal_access_codes
             (code_id, code_hash, account_id, org_id, label, created_at)
-        VALUES (?1, ?2, ?3, ?4, 'bootstrap default', ?5)
-        "#,
+        VALUES ($1, $2, $3, $4, 'bootstrap default', $5) ON CONFLICT DO NOTHING"#,
     )
     .bind(format!("portal-code-bootstrap-{}", config.account_id))
     .bind(hash_token(&config.access_code))
@@ -108,7 +106,7 @@ async fn seed_demo_farm_field(pool: &DbPool, org_id: &str, now: &str) -> Result<
     shared::schemas::validate_field_boundary(&boundary)?;
     let mut tx = pool.begin().await?;
     let accounts: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM marketplace_accounts WHERE org_id=? AND status='active'",
+        "SELECT COUNT(*) FROM marketplace_accounts WHERE org_id=$1 AND status='active'",
     )
     .bind(org_id)
     .fetch_one(&mut *tx)
@@ -122,7 +120,7 @@ async fn seed_demo_farm_field(pool: &DbPool, org_id: &str, now: &str) -> Result<
         ("fields", "field_id", "field-demo"),
     ] {
         let owner: Option<String> =
-            sqlx::query_scalar(&format!("SELECT owner FROM {table} WHERE {column}=?"))
+            sqlx::query_scalar(&format!("SELECT owner FROM {table} WHERE {column}=$1"))
                 .bind(id)
                 .fetch_optional(&mut *tx)
                 .await?;
@@ -131,9 +129,9 @@ async fn seed_demo_farm_field(pool: &DbPool, org_id: &str, now: &str) -> Result<
             "sample ID {id} belongs to another organization"
         );
     }
-    sqlx::query("INSERT OR IGNORE INTO farms (farm_id,owner,name,notes,status,created_at,updated_at) VALUES ('farm-demo',?,'Sample Landsat Farm','Sample area in California; satellite observations are real.','active',?,?)")
+    sqlx::query("INSERT INTO farms (farm_id,owner,name,notes,status,created_at,updated_at) VALUES ('farm-demo',$1,'Sample Landsat Farm','Sample area in California; satellite observations are real.','active',$2,$3) ON CONFLICT DO NOTHING")
         .bind(org_id).bind(now).bind(now).execute(&mut *tx).await?;
-    sqlx::query("INSERT OR IGNORE INTO fields (field_id,farm_id,owner,name,crop,season,notes,boundary_json,status,created_at,updated_at) VALUES ('field-demo','farm-demo',?,'Sample California Field',NULL,'2025','Sample boundary for exploring Landsat layers; crop unspecified.',?,'active',?,?)")
+    sqlx::query("INSERT INTO fields (field_id,farm_id,owner,name,crop,season,notes,boundary_json,status,created_at,updated_at) VALUES ('field-demo','farm-demo',$1,'Sample California Field',NULL,'2025','Sample boundary for exploring Landsat layers; crop unspecified.',$2,'active',$3,$4) ON CONFLICT DO NOTHING")
         .bind(org_id).bind(DEMO_FIELD_BOUNDARY).bind(now).bind(now).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())

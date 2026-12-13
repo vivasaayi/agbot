@@ -3656,3 +3656,11 @@ async fn ensure_column(
 
     Ok(())
 }
+
+pub type Backend = sqlx::Sqlite;
+pub type DbConnection = sqlx::SqliteConnection;
+pub type DbRow = sqlx::sqlite::SqliteRow;
+
+pub fn parameters(sql: &str) -> &str {
+    sql
+}

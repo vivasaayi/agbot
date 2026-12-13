@@ -99,9 +99,12 @@ COPY geo_hub/web/gis/ /app/geo_hub/web/gis/
 RUN npm test && npm run build
 
 FROM builder-base AS appliance-builder
-RUN cargo build --locked --release -p geo_hub --bin geo_hub
+ARG GIS_FEATURES=""
+RUN cargo build --locked --release -p geo_hub --bin geo_hub --features "$GIS_FEATURES"
 
 FROM debian:12-slim AS runtime-appliance
+ARG GIS_FEATURES=""
+LABEL com.aruviatlas.gis.features="${GIS_FEATURES}"
 
 ARG AGRODRONE_COMMIT=unknown
 ARG AGRODRONE_IMAGE_DIGEST=unbuilt

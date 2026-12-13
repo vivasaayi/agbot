@@ -163,7 +163,7 @@ pub async fn register_product_with_actor(
 }
 
 pub(crate) async fn register_in_transaction(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     draft: &ProductRecordDraft,
     actor: &ActorIdentity,
     created_at: &str,
@@ -173,7 +173,7 @@ pub(crate) async fn register_in_transaction(
 
     // Idempotent dedupe on identity.
     if let Some(row) = sqlx::query(
-        "SELECT product_id FROM catalog_products WHERE kind = ? AND parameters_hash = ?",
+        "SELECT product_id FROM catalog_products WHERE kind = $1 AND parameters_hash = $2",
     )
     .bind(&draft.kind)
     .bind(&parameters_hash)
@@ -261,8 +261,8 @@ pub(crate) async fn register_in_transaction(
             season_id, scene_id, source_id, quality_mask_product_id, confidence,
             confidence_method, quality_summary_json, status, provenance_id, created_at
         ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?, 'registered', ?, ?
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
+            $22, $23, $24, $25, $26, $27, $28, 'registered', $29, $30
         )
         "#,
     )
@@ -316,10 +316,10 @@ pub(crate) async fn register_in_transaction(
 }
 
 async fn product_exists(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     product_id: &str,
 ) -> Result<bool, CatalogError> {
-    let found = sqlx::query("SELECT 1 FROM catalog_products WHERE product_id = ?")
+    let found = sqlx::query("SELECT 1 FROM catalog_products WHERE product_id = $1")
         .bind(product_id)
         .fetch_optional(&mut **tx)
         .await?;
@@ -327,16 +327,15 @@ async fn product_exists(
 }
 
 async fn insert_edge(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    tx: &mut sqlx::Transaction<'_, crate::db::Backend>,
     product_id: &str,
     input_product_id: &str,
     role: &str,
 ) -> Result<(), CatalogError> {
     sqlx::query(
         r#"
-        INSERT OR IGNORE INTO catalog_product_inputs (product_id, input_product_id, role)
-        VALUES (?, ?, ?)
-        "#,
+        INSERT INTO catalog_product_inputs (product_id, input_product_id, role)
+        VALUES ($1, $2, $3) ON CONFLICT DO NOTHING"#,
     )
     .bind(product_id)
     .bind(input_product_id)
@@ -368,6 +367,7 @@ pub(crate) async fn get_visible_product(
 ) -> Result<Option<RegisteredProduct>, CatalogError> {
     let sql =
         format!("SELECT p.* FROM catalog_products p WHERE {VISIBLE_PRODUCT} AND p.product_id=?");
+    let sql = crate::db::parameters(&sql);
     let row = sqlx::query(&sql)
         .bind(org)
         .bind(org)
@@ -432,6 +432,7 @@ pub(crate) async fn list_visible_products(
     }
     sql.push_str(" ORDER BY created_at DESC, product_id ASC");
 
+    let sql = crate::db::parameters(&sql);
     let mut query = sqlx::query(&sql).bind(org).bind(org).bind(org);
     if let Some(v) = &filter.farm_id {
         query = query.bind(v);
@@ -479,7 +480,7 @@ pub async fn trace_inputs(
     product_id: &str,
 ) -> Result<Vec<ProductInputEdge>, CatalogError> {
     let rows = sqlx::query(
-        "SELECT input_product_id, role FROM catalog_product_inputs WHERE product_id = ?",
+        "SELECT input_product_id, role FROM catalog_product_inputs WHERE product_id = $1",
     )
     .bind(product_id)
     .fetch_all(pool)
@@ -500,7 +501,7 @@ pub async fn supersede_product(
     new_product_id: &str,
 ) -> Result<(), CatalogError> {
     sqlx::query(
-        "UPDATE catalog_products SET status = 'superseded', superseded_by = ? WHERE product_id = ?",
+        "UPDATE catalog_products SET status = 'superseded', superseded_by = $1 WHERE product_id = $2",
     )
     .bind(new_product_id)
     .bind(old_product_id)
@@ -551,7 +552,7 @@ pub fn qa_verdict(confidence: Option<f64>, policy: &QaPolicy) -> QaVerdict {
 
 /// Mark a product as `failed_qa` so it is excluded from `registered` queries.
 pub async fn quarantine_product(pool: &DbPool, product_id: &str) -> Result<(), CatalogError> {
-    sqlx::query("UPDATE catalog_products SET status = ? WHERE product_id = ?")
+    sqlx::query("UPDATE catalog_products SET status = $1 WHERE product_id = $2")
         .bind(STATUS_FAILED_QA)
         .bind(product_id)
         .execute(pool)
@@ -596,7 +597,7 @@ pub async fn reclaim_product_artifact(
 
     // Never delete an artifact another product still points at.
     let others: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM catalog_products WHERE path = ? AND product_id != ?",
+        "SELECT COUNT(*) FROM catalog_products WHERE path = $1 AND product_id != $2",
     )
     .bind(&path)
     .bind(product_id)
@@ -613,7 +614,7 @@ pub async fn reclaim_product_artifact(
     }
 }
 
-fn row_to_product(row: sqlx::sqlite::SqliteRow) -> Result<RegisteredProduct, CatalogError> {
+fn row_to_product(row: crate::db::DbRow) -> Result<RegisteredProduct, CatalogError> {
     let product_id: String = row.get("product_id");
     let level_str: String = row.get("level");
     let level = ProductLevel::from_str(&level_str).map_err(|_| CatalogError::InvalidLevel {
@@ -738,7 +739,7 @@ pub async fn register_sidecars_for_farm(
     farm: Option<&str>,
 ) -> Result<CatalogRegisterReport, CatalogError> {
     if let Some(id) = farm {
-        if sqlx::query("SELECT 1 FROM farms WHERE farm_id=?")
+        if sqlx::query("SELECT 1 FROM farms WHERE farm_id=$1")
             .bind(id)
             .fetch_optional(pool)
             .await?

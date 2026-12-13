@@ -31,6 +31,7 @@ for arg in "$@"; do
   esac
 done
 if [[ "$profile" == integration && "$action" == build && "$dry_run" == false ]]; then
+  export AGBOT_GIS_FEATURES=hosted
   python3 "$product_root/scripts/release-guard.py" invalidate "$product_root"
 fi
 if [[ "$profile" == integration && ( "$action" == up || "$action" == deploy ) && "$explicit_image" == false && "$dry_run" == false ]]; then

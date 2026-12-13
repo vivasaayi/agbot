@@ -183,6 +183,7 @@ pub async fn list_catalog_sources(
          ORDER BY registered_at DESC, source_id ASC",
         crate::catalog::VISIBLE_PRODUCT
     );
+    let sql = crate::db::parameters(&sql);
     let rows = sqlx::query(&sql)
         .bind(org)
         .bind(&status)

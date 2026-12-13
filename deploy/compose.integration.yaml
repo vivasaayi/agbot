@@ -11,11 +11,16 @@ services:
       GEO_HUB__SECURITY__GOOGLE_CLIENT_SECRET: ${AGBOT_GOOGLE_CLIENT_SECRET:-}
       GEO_HUB__SECURITY__REQUIRE_SESSION: "true"
       GEO_HUB__SECURITY__RATE_LIMIT_PER_MIN: "120"
+      GEO_HUB__DATABASE_URL: postgres://private
+      GEO_HUB__STORAGE__POSTGIS_URL_FILE: /reader.url
+      AGBOT_APPLIANCE_URL_FILE: /writer.url
       GEO_HUB__PIPELINE__ENABLED: "true"
     volumes:
-      - database:/opt/agbot/db
+      - gis_socket:/run/gis:ro
+      - ${WORK_ENV_STATE_ROOT:-${HOME}/.local/share/work-environments}/agbot-gis-integration/reader.url:/reader.url:ro
+      - ${WORK_ENV_STATE_ROOT:-${HOME}/.local/share/work-environments}/agbot-gis-integration/writer.url:/writer.url:ro
       - artifacts:/opt/agbot/data
     restart: unless-stopped
 volumes:
-  database: {}
+  gis_socket: {}
   artifacts: {}
