@@ -15,12 +15,11 @@ use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use sha2::{Digest, Sha256};
-use tokio::fs;
 
 use crate::catalog;
 use crate::error::{AppError, AppResult};
 use crate::product_tiler::{
-    colormap_for_kind, encode_tile_png, load_tile_source, render_rgb_web_tile, render_web_tile,
+    colormap_for_kind, encode_tile_png, render_rgb_windowed, render_windowed, tile_mercator_rect,
     RgbStretch, TileError,
 };
 use crate::state::AppState;
@@ -147,7 +146,8 @@ fn product_cache_component(product_id: &str) -> String {
     format!("{}-{}", sanitized.trim_matches('_'), &digest[..12])
 }
 
-pub async fn catalog_product_web_tile(
+pub(crate) async fn catalog_product_web_tile(
+    axum::Extension(cache): axum::Extension<std::sync::Arc<crate::tile_cache::TileCache>>,
     identity: super::portal::OptionalPortalIdentity,
     Path((product_id, z, x, y_segment)): Path<(String, u8, u32, String)>,
     State(state): State<AppState>,
@@ -192,55 +192,42 @@ pub async fn catalog_product_web_tile(
         None
     };
 
-    let tile_path = state
-        .config
-        .data_root
-        .join("tile_cache")
-        .join("catalog")
-        .join(product_cache_component(&product_id))
+    let directory = PathBuf::from("catalog").join(product_cache_component(&product_id));
+    let tile_path = directory
         .join(z.to_string())
         .join(x.to_string())
         .join(format!("{y}.png"));
-
-    if !fs::try_exists(&tile_path)
-        .await
-        .map_err(|err| AppError::Anyhow(err.into()))?
-    {
-        let kind = product.kind.clone();
-        let artifact_path = product.path.clone();
-        let tile_bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, TileError> {
-            let tile = if let Some(composite) = composite {
-                let red = load_tile_source(&composite.red)?;
-                let green = load_tile_source(&composite.green)?;
-                let blue = load_tile_source(&composite.blue)?;
-                let stretch = composite
-                    .stretch
-                    .unwrap_or_else(|| RgbStretch::from_sources(&red, &green, &blue));
-                render_rgb_web_tile(&red, &green, &blue, &stretch, z, x, y)?
+    let rect = tile_mercator_rect(z, x, y)?;
+    let stripe = Sha256::digest(product_id.as_bytes())[0];
+    let bytes = cache
+        .tile(tile_path, stripe, move |cache| {
+            let tile = if let Some(rgb) = composite {
+                let paths = [rgb.red.as_path(), rgb.green.as_path(), rgb.blue.as_path()];
+                let stretch_key = directory.join("stretch.json");
+                let stretch = if let Some(explicit) = rgb.stretch {
+                    explicit
+                } else if let Some([lo, hi]) = cache
+                    .read(&stretch_key)
+                    .and_then(|b| serde_json::from_slice::<[[f32; 3]; 2]>(&b).ok())
+                {
+                    RgbStretch::linear(lo, hi)
+                } else {
+                    let stretch = crate::tile_sampling::stretch(paths)?;
+                    cache.publish(
+                        &stretch_key,
+                        &serde_json::to_vec(&[stretch.lo, stretch.hi])
+                            .map_err(anyhow::Error::from)?,
+                    );
+                    stretch
+                };
+                render_rgb_windowed(paths, stretch, rect)?
             } else {
-                let source = load_tile_source(&PathBuf::from(
-                    artifact_path.expect("single-band product path validated above"),
-                ))?;
-                render_web_tile(&source, &colormap_for_kind(&kind), z, x, y)?
+                let path = PathBuf::from(product.path.expect("validated single-band path"));
+                render_windowed(&path, &colormap_for_kind(&product.kind), rect)?
             };
-            encode_tile_png(&tile)
+            Ok(encode_tile_png(&tile)?)
         })
-        .await
-        .map_err(|err| AppError::Anyhow(err.into()))??;
-
-        if let Some(parent) = tile_path.parent() {
-            fs::create_dir_all(parent)
-                .await
-                .map_err(|err| AppError::Anyhow(err.into()))?;
-        }
-        fs::write(&tile_path, tile_bytes)
-            .await
-            .map_err(|err| AppError::Anyhow(err.into()))?;
-    }
-
-    let bytes = fs::read(&tile_path)
-        .await
-        .map_err(|err| AppError::Anyhow(err.into()))?;
+        .await?;
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
     headers.insert(

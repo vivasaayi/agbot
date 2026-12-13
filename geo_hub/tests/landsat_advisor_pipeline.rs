@@ -654,9 +654,21 @@ async fn acceptance_landsat_is_visible_in_authenticated_farmer_portal() -> Resul
             .pixels()
             .any(|p| p[3] > 0 && if increasing { p[2] > p[0] } else { p[0] > p[2] }));
     }
+    let first = pixel_history(format!("latitude={lat}&longitude={lon}")).await?;
+    let page: serde_json::Value =
+        serde_json::from_slice(&to_bytes(first.into_body(), 65536).await?)?;
+    assert!(page["fusion"]["daily"].is_array());
+    assert!(page["point"].is_array());
+    let cursor = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("cursor", page["next_cursor"].as_str().unwrap())
+        .finish();
+    let next = pixel_history(format!("latitude={lat}&longitude={lon}&{cursor}")).await?;
+    let by_cursor: serde_json::Value =
+        serde_json::from_slice(&to_bytes(next.into_body(), 65536).await?)?;
     let response = pixel_history(format!("latitude={lat}&longitude={lon}&offset=32")).await?;
     let older: serde_json::Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert_eq!(older, by_cursor);
     assert_eq!(older["more"], false);
     assert_eq!(older["observations"][0]["product_id"], "prior-31");
     assert_eq!(older["observations"][0]["value"], 0.25);

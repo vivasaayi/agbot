@@ -15,6 +15,10 @@ pub struct DroneCapture {
     pub capture_id: String,
     /// Catalog product kind, e.g. `raw_capture`, `multispectral_capture`.
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration_ref: Option<String>,
     pub file_path: String,
     pub checksum_sha256: String,
     pub size_bytes: u64,
@@ -57,6 +61,10 @@ pub enum DroneIngestManifestError {
     MissingField(&'static str),
     #[error("manifest has no captures")]
     NoCaptures,
+    #[error("capture must have a unique id, kind, path and nonzero size")]
+    InvalidCapture,
+    #[error("expected lowercase SHA-256 of the capture bytes")]
+    InvalidChecksum,
     #[error("capture {capture_id} is missing an integrity checksum")]
     MissingChecksum { capture_id: String },
 }
@@ -78,15 +86,54 @@ impl DroneIngestManifest {
         if self.captures.is_empty() {
             return Err(DroneIngestManifestError::NoCaptures);
         }
+        let mut ids = std::collections::HashSet::new();
         for capture in &self.captures {
+            if capture.capture_id.trim().is_empty()
+                || !ids.insert(capture.capture_id.trim())
+                || capture.kind.trim().is_empty()
+                || capture.file_path.trim().is_empty()
+                || capture.size_bytes == 0
+            {
+                return Err(DroneIngestManifestError::InvalidCapture);
+            }
             if capture.checksum_sha256.trim().is_empty() {
                 return Err(DroneIngestManifestError::MissingChecksum {
                     capture_id: capture.capture_id.clone(),
                 });
             }
+            if capture.checksum_sha256.len() != 64
+                || !capture
+                    .checksum_sha256
+                    .bytes()
+                    .all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
+            {
+                return Err(DroneIngestManifestError::InvalidChecksum);
+            }
         }
         Ok(())
     }
+}
+
+/// Hash exactly the bytes written, using bounded memory even for large captures.
+/// Collectors use an IO sink. The hub writes a private copy before registration.
+pub fn copy_capture(
+    mut reader: impl std::io::Read,
+    mut writer: impl std::io::Write,
+) -> std::io::Result<(u64, String)> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    let mut size = 0;
+    loop {
+        let n = reader.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        writer.write_all(&buffer[..n])?;
+        hash.update(&buffer[..n]);
+        size += n as u64;
+    }
+    Ok((size, format!("{:x}", hash.finalize())))
 }
 
 #[cfg(test)]
@@ -109,8 +156,10 @@ mod tests {
             captures: vec![DroneCapture {
                 capture_id: "cap-1".to_string(),
                 kind: "raw_capture".to_string(),
+                band: None,
+                calibration_ref: None,
                 file_path: "data/scenes/scene-1/cap-1.tif".to_string(),
-                checksum_sha256: "abc123".to_string(),
+                checksum_sha256: "a".repeat(64),
                 size_bytes: 1024,
                 captured_at: "2026-06-01T00:00:00Z".to_string(),
             }],
@@ -133,6 +182,16 @@ mod tests {
                 capture_id: "cap-1".to_string()
             })
         );
+    }
+
+    #[test]
+    fn malformed_digests_and_duplicate_capture_ids_are_rejected() {
+        let mut m = manifest();
+        m.captures[0].checksum_sha256 = "deadbeef".into();
+        assert!(m.validate().is_err());
+        let mut m = manifest();
+        m.captures.push(m.captures[0].clone());
+        assert!(m.validate().is_err());
     }
 
     #[test]

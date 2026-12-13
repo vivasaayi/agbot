@@ -460,3 +460,194 @@ async fn global_operations_require_operator_credentials() -> Result<()> {
     call(&live, "GET", "/api/catalog/sources", "", Value::Null, 401).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn temporal_pages_are_bounded_and_scoped() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut config = fixture(&tmp).await?;
+    config.security.require_session = true;
+    let pool = db::connect_pool(&config).await?;
+    for id in ["a", "b", "c"] {
+        sqlx::query("INSERT INTO time_series_points(entity_ref,metric,t,value_kind,scalar_value,source_ref,created_at) VALUES ('field:field-1','temperature','2026-01-01','scalar',1,?,datetime('now'))").bind(id).execute(&pool).await?;
+    }
+    let app = open(&config).await?;
+    let url = "/api/time-series/points?entity_ref=field:field-1&limit=2";
+    let page = call(&app, "GET", url, "east", Value::Null, 200).await?;
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(2));
+    let next = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("cursor", page["next_cursor"].as_str().unwrap())
+        .finish();
+    let path = format!("{url}&{next}");
+    call(&app, "GET", &path, "west", Value::Null, 404).await?;
+    let last = call(&app, "GET", &path, "east", Value::Null, 200).await?;
+    assert_eq!(last["items"][0]["source_ref"], "c");
+    assert!(last["next_cursor"].is_null());
+    call(
+        &app,
+        "GET",
+        &format!("{url}&cursor=bad"),
+        "east",
+        Value::Null,
+        400,
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn open_meteo_rejects_forged_dates_and_wrong_location() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let config = fixture(&tmp).await?;
+    let app = open(&config).await?;
+    for input in [
+        json!({"field_id":"field-1","latitude":0.4,"longitude":0.4,"provider":"open-meteo","fetched_at":"fake"}),
+        json!({"field_id":"field-1","latitude":44.0,"longitude":0.4,"provider":"open-meteo"}),
+    ] {
+        call(
+            &app,
+            "POST",
+            "/api/weather/forecasts/pull",
+            "east",
+            input,
+            422,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "live Open-Meteo network acceptance at a synthetic field"]
+async fn live_forecast_reaches_owned_time_series() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut config = fixture(&tmp).await?;
+    config.security.require_session = true;
+    let pool = db::connect_pool(&config).await?;
+    sqlx::query("UPDATE fields SET boundary_json=? WHERE field_id='field-1'").bind(json!({"type":"Polygon","coordinates":[[[-94,41],[-92,41],[-92,43],[-94,43],[-94,41]]]}).to_string()).execute(&pool).await?;
+    let app = open(&config).await?;
+    let input =
+        json!({"field_id":"field-1","provider":"open-meteo","latitude":42.0,"longitude":-93.0});
+    let rows = call(
+        &app,
+        "POST",
+        "/api/weather/forecasts/pull",
+        "east",
+        input,
+        200,
+    )
+    .await?;
+    assert_eq!(rows.as_array().unwrap().len(), 24);
+    assert_eq!(rows[0]["source"], "open-meteo");
+    let url =
+        "/api/time-series/points?entity_ref=field:field-1&metric=temperature_celsius&limit=24";
+    let result = call(&app, "GET", url, "east", Value::Null, 200).await?;
+    assert_eq!(result["items"].as_array().unwrap().len(), 24);
+    call(&app, "GET", url, "west", Value::Null, 404).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn spatial_endpoint_requires_identity_and_projection() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let config = fixture(&tmp).await?;
+    let app = open(&config).await?;
+    let path = "/api/spatial/search?bbox=0,0,1,1";
+    call(&app, "GET", path, "", Value::Null, 401).await?;
+    call(&app, "GET", path, "east", Value::Null, 503).await?;
+    call(
+        &app,
+        "GET",
+        "/api/spatial/search?bbox=1,0,0,1",
+        "east",
+        Value::Null,
+        400,
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "use scripts/test-spatial-api.py for an isolated PostGIS instance"]
+async fn projected_ids_require_current_ownership() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = std::path::PathBuf::from(std::env::var("AGBOT_TEST_PG_DIR")?);
+    let initial = root.join("initial.db");
+    let changed = root.join("changed.db");
+    let phase = std::env::var("AGBOT_TEST_PG_PHASE")?;
+    if phase == "seed" {
+        let config = fixture(&tmp).await?;
+        let pool = db::connect_pool(&config).await?;
+        sqlx::query("INSERT INTO catalog_products(product_id,level,kind,algorithm_id,algorithm_version,parameters_json,parameters_hash,field_id,crs,bbox_min_x,bbox_min_y,bbox_max_x,bbox_max_y,created_at) VALUES ('p','l2','ndvi','fixture','1','{}','p','field-1','EPSG:4326',0,0,1,1,datetime('now'))").execute(&pool).await?;
+        geo_hub::backup::backup_database(&config, &initial).await?;
+        return Ok(());
+    }
+    let file = tmp.path().join("app.db");
+    std::fs::copy(
+        if phase == "refresh" {
+            &changed
+        } else {
+            &initial
+        },
+        &file,
+    )?;
+    let mut config = HubConfig {
+        database_url: format!("sqlite://{}?mode=rwc", file.display()),
+        data_root: tmp.path().join("data"),
+        ..Default::default()
+    };
+    config.ensure_data_dirs()?;
+    config.storage.postgis_url_file = Some(root.join("reader"));
+    config.security.require_session = true;
+    let pool = db::connect_pool(&config).await?;
+    let app = open(&config).await?;
+    let moved = "/api/spatial/search?bbox=4,4,5,5&layer=fields";
+    let published = "/api/spatial/search?bbox=4,4,5,5&layer=products";
+    if phase == "refresh" {
+        for (path, id) in [(moved, "field-1"), (published, "new")] {
+            let page = call(&app, "GET", path, "east", Value::Null, 200).await?;
+            assert_eq!(page["ids"], json!([id]));
+        }
+        let page = call(
+            &app,
+            "GET",
+            "/api/spatial/search?bbox=0,0,1,1",
+            "east",
+            Value::Null,
+            200,
+        )
+        .await?;
+        assert_eq!(page["ids"], json!(["field-2"]));
+        return Ok(());
+    }
+    assert_eq!(phase, "mutate");
+    for (layer, expected) in [
+        ("fields", json!(["field-1", "field-2"])),
+        ("products", json!(["p"])),
+    ] {
+        let path = format!("/api/spatial/search?bbox=0,0,1,1&layer={layer}");
+        for (token, ids) in [("east", expected), ("west", json!([]))] {
+            let page = call(&app, "GET", &path, token, Value::Null, 200).await?;
+            assert_eq!(page["ids"], ids);
+        }
+    }
+    sqlx::query("UPDATE fields SET boundary_json=? WHERE field_id='field-1'")
+        .bind(json!({"type":"Polygon","coordinates":[[[4,4],[5,4],[5,5],[4,5],[4,4]]]}).to_string())
+        .execute(&pool)
+        .await?;
+    call(&app, "GET", moved, "east", Value::Null, 409).await?;
+    call(&app, "GET", moved, "west", Value::Null, 200).await?;
+    call(&app, "GET", published, "east", Value::Null, 200).await?;
+    sqlx::query("INSERT INTO catalog_products(product_id,level,kind,algorithm_id,algorithm_version,parameters_json,parameters_hash,field_id,crs,bbox_min_x,bbox_min_y,bbox_max_x,bbox_max_y,created_at) VALUES ('new','l2','ndvi','fixture','1','{}','new','field-1','EPSG:4326',4,4,5,5,datetime('now'))").execute(&pool).await?;
+    call(&app, "GET", published, "east", Value::Null, 409).await?;
+    call(&app, "GET", published, "west", Value::Null, 200).await?;
+    geo_hub::backup::backup_database(&config, &changed).await?;
+    sqlx::query("UPDATE fields SET owner='west' WHERE field_id='field-1'")
+        .execute(&pool)
+        .await?;
+    for org in ["east", "west"] {
+        for path in [moved, published] {
+            call(&app, "GET", path, org, Value::Null, 409).await?;
+        }
+    }
+    Ok(())
+}

@@ -43,12 +43,17 @@ struct Ctx {
 }
 
 async fn ctx(tmp: &TempDir) -> Result<Ctx> {
+    with_budget(tmp, None).await
+}
+
+async fn with_budget(tmp: &TempDir, budget: Option<u64>) -> Result<Ctx> {
     let db_path = tmp.path().join("product_web_tiles.db");
-    let config = HubConfig {
+    let mut config = HubConfig {
         database_url: format!("sqlite://{}?mode=rwc", db_path.display()),
         data_root: tmp.path().join("data"),
         ..HubConfig::default()
     };
+    config.storage.tile_cache_bytes = budget;
     config.ensure_data_dirs()?;
     let pool = db::connect_pool(&config).await?;
     let data_root = config.data_root.clone();
@@ -316,4 +321,60 @@ fn walk_pngs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
         }
     }
     found
+}
+
+#[tokio::test]
+async fn parallel_cache_misses_publish_complete_identical_tiles() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let ctx = ctx(&tmp).await?;
+    let id = register_ndvi_product(&ctx, &tmp).await?;
+    let (lat, lon) = utm_to_wgs84(600_040.0, 1_299_980.0, zone());
+    let (x, y) = tile_containing(lat, lon, 16);
+    let uri = format!("/api/catalog/products/{id}/tiles/16/{x}/{y}.png");
+    let results = futures_util::future::join_all((0..8).map(|_| get_tile(&ctx.app, &uri))).await;
+    let mut expected = None;
+    for result in results {
+        let (status, bytes) = result?;
+        assert_eq!(status, StatusCode::OK);
+        image::load_from_memory(&bytes)?;
+        assert_eq!(&bytes, expected.get_or_insert_with(|| bytes.clone()));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn window_render_matches_pixel_reference() -> Result<()> {
+    use geo_hub::product_tiler::{
+        load_tile_source, render_web_tile, render_windowed, tile_mercator_rect,
+    };
+    let tmp = TempDir::new()?;
+    let ctx = ctx(&tmp).await?;
+    register_ndvi_product(&ctx, &tmp).await?;
+    let path = tmp.path().join("ndvi.tif");
+    let source = load_tile_source(&path)?;
+    let (lat, lon) = utm_to_wgs84(600_040., 1_299_980., zone());
+    for z in [0, 14, 18] {
+        let (x, y) = tile_containing(lat, lon, z);
+        let scale = colormap_for_kind("ndvi");
+        let expected = render_web_tile(&source, &scale, z, x, y)?;
+        let actual = render_windowed(&path, &scale, tile_mercator_rect(z, x, y)?)?;
+        assert!(actual.rgba == expected.rgba);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn tiny_cache_budget_still_serves_valid_uncached_pngs() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let ctx = with_budget(&tmp, Some(1)).await?;
+    let id = register_ndvi_product(&ctx, &tmp).await?;
+    let uri = format!("/api/catalog/products/{id}/tiles/0/0/0.png");
+    for _ in 0..2 {
+        let (status, bytes) = get_tile(&ctx.app, &uri).await?;
+        assert_eq!(status, StatusCode::OK);
+        image::load_from_memory(&bytes)?;
+    }
+    assert!(walk_pngs(&ctx.data_root.join("tile_cache")).is_empty());
+    assert!(tmp.path().join("ndvi.tif").exists());
+    Ok(())
 }

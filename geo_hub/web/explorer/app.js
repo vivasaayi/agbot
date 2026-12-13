@@ -1,4 +1,5 @@
 import { archiveUrl, mapTileUrl, nextPage, parseCoordinates, platform, tileId } from './archive.mjs';
+import { layerLabel } from '../gis/client.mjs';
 import { plot } from './chart.js';
 
 const $ = (id) => document.getElementById(id);
@@ -141,7 +142,7 @@ function drawMap() {
 function renderHistory() {
   const metric = $('metric').value;
   $('value-head').textContent = metric.toUpperCase();
-  $('chart-label').textContent = metric.toUpperCase() + ' at the pin';
+  $('chart-label').textContent = layerLabel(metric) + ' at the pin';
   $('metric-note').textContent =
     {
       ndwi: 'Higher NDWI can indicate surface water. Water depth needs a gauge or local calibration.',

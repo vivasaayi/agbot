@@ -13,6 +13,7 @@ import {
   fieldActivities,
   fieldActivitySummary,
   fieldOverview,
+  pullWeather,
   fieldRecord,
   fieldTimeseries,
   generateGrowerReport,
@@ -20,7 +21,7 @@ import {
   updateActivity,
   updateRecommendationStatus,
 } from "../api.js";
-import { atlasLink, explorerPin } from "/workspace/gis/client.mjs";
+import { atlasLink, explorerPin, layerLabel } from "/workspace/gis/client.mjs";
 import { renderTimeseriesChart } from "../chart.js";
 
 const LEAFLET_JS = "/workspace/vendor/leaflet/leaflet.js";
@@ -258,6 +259,11 @@ export function renderField(container, fieldId) {
       <div id="fd-pin" hidden>
         <p class="muted small-note">Tap inside the field to compare satellite readings at one point. Opening the explorer shares that point with the public imagery provider.</p>
         <a id="fd-pixel-history" target="_blank" rel="noopener noreferrer" hidden></a>
+        <div id="fd-weather" hidden>
+          <p class="muted small-note">Loading a forecast sends this point to <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>. Forecasts describe the surrounding area.</p>
+          <button id="fd-weather-load" type="button" class="small-button secondary">Load hourly forecast</button>
+          <div id="fd-weather-result" aria-live="polite"></div>
+        </div>
       </div>
       <div class="map-controls">
         <label class="toggle-row">
@@ -454,6 +460,39 @@ async function setupMap(section, state, overview) {
     historyLink.href = explorerPin({lat,lon:lng});
     historyLink.textContent = "View pixel history at " + point.replace(",", ", ") + " ↗";
     historyLink.hidden = false;
+    const load = section.querySelector("#fd-weather-load");
+    const result = section.querySelector("#fd-weather-result");
+    section.querySelector("#fd-weather").hidden = false;
+    result.replaceChildren();
+    load.disabled = false;
+    load.onclick = async function forecast() {
+      load.disabled = true;
+      result.textContent = "Loading forecast…";
+      try {
+        const rows = await pullWeather(state.fieldId, lat, lng);
+        if (load.onclick !== forecast) return;
+        const details = document.createElement("details");
+        const list = document.createElement("ol");
+        for (const row of rows) {
+          const { temperature_celsius, precipitation_mm, wind_speed_mps } = row.vars;
+          const time = new Date(row.valid_time).toLocaleString([], {
+            weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+          });
+          list.append(elWithText("li", "small-note",
+            time + " · " + temperature_celsius.value.toFixed(1) + " °C · " +
+            precipitation_mm.value.toFixed(1) + " mm · wind " +
+            wind_speed_mps.value.toFixed(1) + " m/s"));
+        }
+        if (!list.firstChild) throw new Error("No forecast");
+        details.append(elWithText("summary", "", rows.length + " hourly forecasts"), list);
+        details.open = true;
+        result.replaceChildren(details);
+      } catch {
+        if (load.onclick === forecast) result.textContent = "Forecast unavailable. Try again later.";
+      } finally {
+        if (load.onclick === forecast) load.disabled = false;
+      }
+    };
   });
 
   const layer = overview.latest_layer;
@@ -534,7 +573,7 @@ async function loadTimeseries(section, state) {
 function renderChart(state) {
   if (!state.series) return;
   renderTimeseriesChart(state.chartHolder, state.series, state.activities, {
-    label: `NDVI trend (${TIMESERIES_METRIC})`,
+    label: `${layerLabel("ndvi")} trend (${TIMESERIES_METRIC})`,
     emptyMessage: state.allHistory
       ? "No satellite history yet. Check satellite monitoring status above; clouds and coverage can delay usable imagery."
       : `No satellite observations in the past ${TIMESERIES_YEARS} years. Choose Show all history to check older observations.`,

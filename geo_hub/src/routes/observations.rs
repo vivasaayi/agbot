@@ -1,6 +1,7 @@
 //! Paginated, field-owned catalog history. Omitting the point lists layers
 //! without opening any rasters. GET samples a point, POST summarizes a
 //! user-drawn zone, both using native-grid values and the same QA filters.
+mod fusion;
 use super::portal::PortalIdentity;
 use crate::{
     error::{AppError, AppResult},
@@ -33,6 +34,7 @@ pub struct Filters {
     end: Option<chrono::NaiveDate>,
     #[serde(default)]
     offset: u32,
+    cursor: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -154,12 +156,26 @@ async fn query(
                 .collect::<Vec<_>>(),
         )
     });
+    let cursor = q
+        .cursor
+        .as_deref()
+        .map(|token| {
+            serde_json::from_str::<(String, String)>(token)
+                .map_err(|_| AppError::BadRequest("Invalid observation cursor".into()))
+        })
+        .transpose()?;
+    if cursor.is_some() && q.offset != 0 {
+        return Err(AppError::BadRequest("Use cursor or offset".into()));
+    }
+    let after = cursor.as_ref().map(|c| c.0.as_str());
     let sql = format!(
         "SELECT product_id, temporal_start, scene_id, season_id, source_id,
         gsd_m_per_px, confidence, path {SCOPE}
         AND julianday(temporal_start) >= coalesce(julianday(?),0)
         AND julianday(temporal_start) < coalesce(julianday(?) + 1, julianday('9999-12-31') + 1)
         AND (? IS NULL OR coalesce(source_id,'') IN (SELECT value FROM json_each(?)))
+        AND (? IS NULL OR julianday(temporal_start)<julianday(?)
+             OR (julianday(temporal_start)=julianday(?) AND product_id>?))
         ORDER BY julianday(temporal_start) DESC, product_id LIMIT ? OFFSET ?"
     );
     let rows = sqlx::query(&sql)
@@ -169,6 +185,10 @@ async fn query(
         .bind(q.end.map(|d| d.to_string()))
         .bind(q.source.as_deref())
         .bind(sensor_ids)
+        .bind(after)
+        .bind(after)
+        .bind(after)
+        .bind(cursor.as_ref().map(|c| &c.1))
         .bind(PAGE + 1)
         .bind(q.offset)
         .fetch_all(&state.pool)
@@ -242,11 +262,16 @@ async fn query(
         .map_err(anyhow::Error::from)?;
     }
     let scale = crate::product_tiler::colormap_for_kind(kind);
+    let next_cursor = observations
+        .last()
+        .filter(|_| more)
+        .map(|r| serde_json::json!([r.acquired_at, r.product_id]).to_string());
+    let fusion = fusion::estimate(&observations);
     let change = crate::change_tile::change_scale(kind);
     Ok((
         [(header::CACHE_CONTROL, "private, no-store")],
         Json(serde_json::json!({
-            "area_ha":area_ha,"field_id":field,"kind":kind,"boundary":boundary,"observations":observations,
+            "next_cursor":next_cursor,"point":point.map(|(lat,lon)|[lon,lat]),"fusion":fusion,"area_ha":area_ha,"field_id":field,"kind":kind,"boundary":boundary,"observations":observations,
             "change":{"domain":change.domain,"colors":change.stops},"sources":sources,"more":more,"domain":scale.domain,"colors":scale.stops
         })),
     ))

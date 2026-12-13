@@ -68,6 +68,16 @@ async fn backup_then_restore_round_trips_the_database() -> Result<()> {
         "row deleted before restore"
     );
 
+    // Finish the offline checkpoint through SQLite itself. Even a closed
+    // pool can leave WAL files behind. Never unlink them by hand.
+    use sqlx::Connection;
+    let mut conn = sqlx::SqliteConnection::connect(&config.database_url).await?;
+    let mode: String = sqlx::query_scalar("PRAGMA journal_mode=DELETE")
+        .fetch_one(&mut conn)
+        .await?;
+    assert_eq!(mode, "delete");
+    conn.close().await?;
+
     // Restore brings the row back.
     restore_database(&config, &backup_path).await?;
     assert_eq!(
@@ -131,5 +141,25 @@ async fn restore_rejects_damaged_snapshot_without_changing_database() -> Result<
         .set_len(4096)?;
     assert!(restore_database(&config, &snapshot).await.is_err());
     assert!(std::fs::read(&db)? == original);
+    Ok(())
+}
+
+#[tokio::test]
+async fn restore_refuses_live_writer_and_keeps_its_data() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let config = config_for(&tmp.path().join("active.db"), &tmp.path().join("data"));
+    config.ensure_data_dirs()?;
+    insert_account(&config, "first").await?;
+    let snapshot = backup_database(&config, &tmp.path().join("backup.db")).await?;
+    let pool = db::connect_pool(&config).await?;
+    let mut writer = pool.begin().await?;
+    sqlx::query("DELETE FROM marketplace_accounts")
+        .execute(&mut *writer)
+        .await?;
+    let err = restore_database(&config, &snapshot).await.unwrap_err();
+    assert!(err.to_string().contains("sidecar"));
+    writer.commit().await?;
+    pool.close().await;
+    assert_eq!(account_count(&config).await?, 0);
     Ok(())
 }

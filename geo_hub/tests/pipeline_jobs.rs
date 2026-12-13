@@ -411,3 +411,38 @@ async fn due_subscriptions_respects_cadence() -> Result<()> {
     assert_eq!(all.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn parallel_claims_serialize_fields_and_provider_access() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let pool = pool(&tmp).await?;
+    enqueue_discover(&pool, "east", 100, t0()).await?;
+    enqueue_discover(&pool, "west", 90, t0()).await?;
+    for field in ["east", "west"] {
+        pipeline::enqueue_job(
+            &pool,
+            JobKind::AppRun,
+            &format!("app-{field}"),
+            &json!({}),
+            Some(field),
+            None,
+            50,
+            t0(),
+            None,
+            t0(),
+        )
+        .await?;
+    }
+    let (a, b) = tokio::join!(
+        pipeline::claim_parallel_job(&pool, t0(), true),
+        pipeline::claim_parallel_job(&pool, t0(), true)
+    );
+    let a = a?.unwrap();
+    let b = b?.unwrap();
+    assert_ne!(a.field_id, b.field_id);
+    assert_ne!(a.kind, b.kind);
+    assert!(pipeline::claim_parallel_job(&pool, t0(), true)
+        .await?
+        .is_none());
+    Ok(())
+}

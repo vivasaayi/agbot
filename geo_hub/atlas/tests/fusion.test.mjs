@@ -51,3 +51,23 @@ test("rejects offsets that worsen held-out agreement", () => {
   );
   assert.equal(result.daily.length, 0);
 });
+
+import { fusionForSelection } from "../src/fusion.ts";
+test("uses server evidence for matching samples and labels local recomputation", () => {
+  const server = fuse(pairs);
+  const result = fusionForSelection(pairs, server);
+  assert.equal(result.engine, "server");
+  assert.strictEqual(result.evidence, server);
+  assert.equal(fusionForSelection(pairs, undefined).engine, "browser");
+  const missed = fusionForSelection(pairs.slice(1), server);
+  assert.equal(missed.engine, "browser");
+  assert.equal(missed.evidence.daily.length, 0);
+});
+
+test("same-sensor ties use stable reference grids and skip malformed dates", () => {
+  const other = row(3, "landsat", 0.5);
+  const a = { ...other, grid_id: "grid-b", product_id: "second" };
+  const b = { ...other, acquired_at: "not a date", product_id: "bad" };
+  assert.equal(fuse([a, other]).grid, "grid-a");
+  assert.equal(fuse([b, other]).grid, "grid-a");
+});

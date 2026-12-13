@@ -78,6 +78,10 @@ pub enum IngestError {
     InvalidManifest(#[from] DroneIngestManifestError),
     #[error("drone session {0} already ingested")]
     DuplicateSession(String),
+    #[error("invalid drone capture path, length or SHA-256")]
+    InvalidCapture,
+    #[error("drone capture storage unavailable")]
+    Storage,
 }
 
 const VALID_SOURCE_KINDS: [&str; 6] = [
@@ -92,6 +96,14 @@ const VALID_SOURCE_KINDS: [&str; 6] = [
 /// Register (or update) the source in `catalog_sources`. Idempotent on
 /// `source_id`.
 pub async fn register_source(pool: &DbPool, ingest: &NormalizedIngest) -> Result<(), IngestError> {
+    let mut conn = pool.acquire().await?;
+    register_source_on(&mut conn, ingest).await
+}
+
+async fn register_source_on(
+    conn: &mut sqlx::SqliteConnection,
+    ingest: &NormalizedIngest,
+) -> Result<(), IngestError> {
     if !VALID_SOURCE_KINDS.contains(&ingest.source_kind.as_str()) {
         return Err(IngestError::InvalidSourceKind(ingest.source_kind.clone()));
     }
@@ -125,7 +137,7 @@ pub async fn register_source(pool: &DbPool, ingest: &NormalizedIngest) -> Result
     .bind(&ingest.sensor)
     .bind(config_json)
     .bind(registered_at)
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -159,7 +171,10 @@ pub async fn register_source_stub(
 
 /// Upsert the scene into the `scenes` table (the durable scene record read by
 /// the legacy scene/tile routes).
-async fn upsert_scene(pool: &DbPool, scene: &IngestScene) -> Result<(), IngestError> {
+async fn upsert_scene(
+    conn: &mut sqlx::SqliteConnection,
+    scene: &IngestScene,
+) -> Result<(), IngestError> {
     let owner = scene
         .owner
         .clone()
@@ -185,7 +200,7 @@ async fn upsert_scene(pool: &DbPool, scene: &IngestScene) -> Result<(), IngestEr
     .bind(&scene.data_path)
     .bind(&scene.metadata_json)
     .bind(scene.cloud_cover)
-    .execute(pool)
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -200,15 +215,26 @@ pub async fn commit_ingest(
     actor: &ActorIdentity,
     created_at: &str,
 ) -> Result<IngestReceipt, IngestError> {
-    register_source(pool, ingest).await?;
+    let mut tx = pool.begin().await?;
+    let receipt = commit_in_transaction(&mut tx, ingest, actor, created_at).await?;
+    tx.commit().await?;
+    Ok(receipt)
+}
+
+async fn commit_in_transaction(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    ingest: &NormalizedIngest,
+    actor: &ActorIdentity,
+    created_at: &str,
+) -> Result<IngestReceipt, IngestError> {
+    register_source_on(tx, ingest).await?;
     if let Some(scene) = &ingest.scene {
-        upsert_scene(pool, scene).await?;
+        upsert_scene(tx, scene).await?;
     }
 
     let mut product_ids = Vec::with_capacity(ingest.l0_products.len() + ingest.l1_products.len());
     for draft in ingest.l0_products.iter().chain(ingest.l1_products.iter()) {
-        let product_id =
-            catalog::register_product_with_actor(pool, draft, actor, created_at).await?;
+        let product_id = catalog::register_in_transaction(tx, draft, actor, created_at).await?;
         product_ids.push(product_id);
     }
 
@@ -243,6 +269,9 @@ fn capture_draft(manifest: &DroneIngestManifest, capture: &DroneCapture) -> Prod
             "session_id": manifest.session_id,
             "capture_id": capture.capture_id,
             "checksum": capture.checksum_sha256,
+            "size_bytes":capture.size_bytes,
+            "band":capture.band,
+            "calibration_ref":capture.calibration_ref,
         }),
         inputs: Vec::new(),
         scope: ProductScope {
@@ -269,40 +298,30 @@ fn capture_draft(manifest: &DroneIngestManifest, capture: &DroneCapture) -> Prod
     }
 }
 
-async fn product_exists(pool: &DbPool, product_id: &str) -> Result<bool, IngestError> {
-    let row = sqlx::query("SELECT 1 FROM catalog_products WHERE product_id = ? LIMIT 1")
-        .bind(product_id)
-        .fetch_optional(pool)
-        .await?;
-    Ok(row.is_some())
-}
-
-/// Commit a drone-session manifest into the catalog: validate integrity
-/// (checksums present), reject a session whose captures are already registered
-/// (duplicate), then register the scene + one L0 product per capture via
-/// [`commit_ingest`]. Calibration/derived products stay in imagery_processor.
+/// Reserve a session and register its entire verified batch atomically.
+/// The first write serializes contenders before any ownership checks.
 pub async fn commit_drone_ingest(
     pool: &DbPool,
-    manifest: &DroneIngestManifest,
+    data_root: &Path,
+    manifest: DroneIngestManifest,
     actor: &ActorIdentity,
     created_at: &str,
 ) -> Result<IngestReceipt, IngestError> {
     manifest.validate()?;
+    let (manifest, dir) = crate::drone_storage::stage(data_root.to_owned(), manifest).await?;
+    let mut tx = pool.begin().await?;
+    let inserted=sqlx::query("INSERT INTO drone_sessions(session_id,scene_id) VALUES(?,?) ON CONFLICT(session_id) DO NOTHING")
+        .bind(&manifest.session_id).bind(&manifest.scene.scene_id).execute(&mut *tx).await?;
+    if inserted.rows_affected()!=1 || sqlx::query("SELECT 1 FROM scenes WHERE scene_id=? UNION ALL SELECT 1 FROM catalog_sources WHERE source_id=? AND source_kind<>'drone' LIMIT 1")
+        .bind(&manifest.scene.scene_id).bind(&manifest.source_id).fetch_optional(&mut *tx).await?.is_some(){
+        return Err(IngestError::DuplicateSession(manifest.session_id));
+    }
 
     let l0_products: Vec<ProductRecordDraft> = manifest
         .captures
         .iter()
-        .map(|capture| capture_draft(manifest, capture))
+        .map(|capture| capture_draft(&manifest, capture))
         .collect();
-
-    // Duplicate rejection: if any capture product is already registered, this
-    // session was ingested before. (commit_ingest itself would silently dedupe;
-    // here we surface it as an explicit error.)
-    for draft in &l0_products {
-        if product_exists(pool, &draft.product_id()).await? {
-            return Err(IngestError::DuplicateSession(manifest.session_id.clone()));
-        }
-    }
 
     let ingest = NormalizedIngest {
         source_id: manifest.source_id.clone(),
@@ -323,5 +342,10 @@ pub async fn commit_drone_ingest(
         l1_products: Vec::new(),
         quality: manifest.quality.clone(),
     };
-    commit_ingest(pool, &ingest, actor, created_at).await
+    let receipt = commit_in_transaction(&mut tx, &ingest, actor, created_at).await?;
+    // Cancellation during COMMIT must never unlink bytes for committed rows.
+    // A crash or ambiguous commit may leave an unreferenced directory.
+    let _stored = dir.keep();
+    tx.commit().await?;
+    Ok(receipt)
 }

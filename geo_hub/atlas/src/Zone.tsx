@@ -1,3 +1,4 @@
+import type { LayerKind } from "../../web/gis/observations";
 import type { Observation, Point } from "./history";
 
 export type DrawingProps = {
@@ -111,7 +112,7 @@ export function ZoneExports({
   area,
 }: {
   field: string;
-  kind: string;
+  kind: LayerKind;
   rows: Observation[];
   zone: Point[];
   area: number;

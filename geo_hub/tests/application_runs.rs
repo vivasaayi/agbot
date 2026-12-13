@@ -210,3 +210,51 @@ async fn run_rejects_l0_input() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn rejected_run_leaves_no_findings_or_lineage() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let (app, pool) = ctx(&tmp).await?;
+    let id = seed_l2(&pool).await?;
+    let body = json!({
+        "field_id": "field-1", "input_product_ids":[id],
+        "findings":[{"kind":"declining_zone"},{"kind":"healthy_zone"}]
+    });
+    sqlx::query("CREATE TRIGGER reject_run BEFORE INSERT ON application_runs BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        .execute(&pool).await?;
+    let path = "/api/applications/crop_health/runs";
+    let (status, _) = send(&app, "POST", path, Some(body.clone())).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let counts: (i64,i64,i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM application_runs),
+                (SELECT count(*) FROM application_findings),
+                (SELECT count(*) FROM provenance_lineage_records WHERE method='application:crop_health')"
+    ).fetch_one(&pool).await?;
+    assert_eq!(counts, (0, 0, 0));
+    sqlx::query("DROP TRIGGER reject_run")
+        .execute(&pool)
+        .await?;
+    let (status, run) = send(&app, "POST", path, Some(body)).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["output_finding_ids"].as_array().unwrap().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn run_rejects_products_scoped_to_a_different_field() -> Result<()> {
+    let tmp = TempDir::new()?;
+    let (app, pool) = ctx(&tmp).await?;
+    let id = seed_l2(&pool).await?;
+    let body = json!({
+        "field_id":"field-2", "input_product_ids":[id], "findings":[{"kind":"declining_zone"}]
+    });
+    let (status, _) = send(
+        &app,
+        "POST",
+        "/api/applications/crop_health/runs",
+        Some(body),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    Ok(())
+}

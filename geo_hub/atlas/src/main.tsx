@@ -1,4 +1,8 @@
-import { changeTileTemplate } from "../../web/gis/client.mjs";
+import type { LayerKind } from "../../web/gis/observations";
+import {
+  changeTileTemplate,
+  observationLayers,
+} from "../../web/gis/client.mjs";
 import { createRoot } from "react-dom/client";
 import { useEffect, useState, useMemo, useRef } from "react";
 import { ZoneExports, ZoneSummary, coverage } from "./Zone";
@@ -13,20 +17,13 @@ import {
   type Point,
 } from "./history";
 import "./style.css";
-import { fuse } from "./fusion";
+import { fusionForSelection } from "./fusion";
 import { download } from "./export";
 import { useHistory } from "./useHistory";
 
-const layers = {
-  ndvi: "Greenness",
-  ndmi: "Moisture",
-  ndwi: "Surface water",
-  mndwi: "Open water",
-  ndre: "Red edge",
-  evi: "Vegetation",
-  lst: "Temperature · K",
-};
+const layers = Object.keys(observationLayers) as LayerKind[];
 const family: Record<string, string> = {
+  drone: "Drone",
   landsat: "Landsat",
   sentinel2: "Sentinel-2",
   hls: "HLS",
@@ -35,6 +32,7 @@ const family: Record<string, string> = {
   fused: "Fused",
 };
 const color: Record<string, string> = {
+  drone: "#965086",
   landsat: "#b6602f",
   sentinel2: "#077962",
   hls: "#685aba",
@@ -104,11 +102,13 @@ function Trend({
 }
 
 function Workspace({ field }: { field: Field }) {
-  const [kind, setKind] = useState("ndvi"),
+  const [kind, setKind] = useState<LayerKind>("ndvi"),
     [point, pick] = useState<Point>(),
     [selection, select] = useState("");
   const [draft, setDraft] = useState<Point[]>();
   const [zone, setZone] = useState<Point[]>();
+  const unit = observationLayers[kind].unit;
+  const suffix = unit === "1" ? "" : " " + unit;
   const inspecting = !!point || !!zone;
   const [source, filter] = useState(""),
     [start, from] = useState(""),
@@ -140,10 +140,11 @@ function Workspace({ field }: { field: Field }) {
   const swipe = pairing && mode === "swipe";
   const scale = heat ? page?.change : page;
   const active = showA && a && !heat && !swipe ? a : current;
-  const result = useMemo(
-    () => (inspecting ? fuse(rows) : undefined),
-    [rows, inspecting],
+  const analysis = useMemo(
+    () => (inspecting ? fusionForSelection(rows, page?.fusion) : undefined),
+    [rows, inspecting, page?.fusion],
   );
+  const result = analysis?.evidence;
   const byId = new Map(rows.map((row) => [row.product_id, row]));
   const merged =
     fused && result?.daily.length
@@ -166,7 +167,7 @@ function Workspace({ field }: { field: Field }) {
     <main>
       <aside className="tools">
         <h2>Layers</h2>
-        {Object.entries(layers).map(([key, label]) => (
+        {layers.map((key) => (
           <button
             key={key}
             aria-pressed={kind === key}
@@ -181,7 +182,9 @@ function Workspace({ field }: { field: Field }) {
               }
             }}
           >
-            <strong>{key.toUpperCase()}</strong> {label}
+            <strong>{key.toUpperCase()}</strong> {observationLayers[key].label}
+            {observationLayers[key].unit !== "1" &&
+              " · " + observationLayers[key].unit}
           </button>
         ))}
         <label className="line">
@@ -316,7 +319,7 @@ function Workspace({ field }: { field: Field }) {
                 {heat && <span>0</span>}
                 <span>
                   {scale.domain[1]}
-                  {kind === "lst" ? " K" : ""}
+                  {suffix}
                 </span>
               </div>
             </div>
@@ -481,7 +484,7 @@ function Workspace({ field }: { field: Field }) {
                     {(swipe || heat) && "Selected "}
                     {zone && "Mean "}
                     {inspecting && kind.toUpperCase()}
-                    {inspecting && kind === "lst" ? " · K" : ""}
+                    {inspecting && suffix ? " · " + unit : ""}
                   </small>
                 </div>
                 {(heat || swipe) && pairing && (
@@ -496,8 +499,7 @@ function Workspace({ field }: { field: Field }) {
                         {zone ? "Difference of means" : "Pixel difference"}{" "}
                         {a.value == null || current.value == null
                           ? "unavailable"
-                          : (current.value - a.value).toFixed(3) +
-                            (kind === "lst" ? " K" : "")}
+                          : (current.value - a.value).toFixed(3) + suffix}
                       </strong>
                     )}
                     {heat && (
@@ -546,6 +548,12 @@ function Workspace({ field }: { field: Field }) {
                       new Set(rows.map((r) => r.source_id)).size > 1 && (
                         <div className="fusion">
                           <strong>Sensor fusion</strong>
+                          <p>
+                            {analysis?.engine === "server"
+                              ? "Geo Hub analysis"
+                              : "Browser analysis"}{" "}
+                            · {rows.length} loaded observations
+                          </p>
                           {result.daily.length > 0 ? (
                             <>
                               <button onClick={() => fusion(!fused)}>
@@ -587,6 +595,8 @@ function Workspace({ field }: { field: Field }) {
                                       point,
                                       zone,
                                       method: "daily_median_offset_v1",
+                                      engine: analysis?.engine,
+                                      unit,
                                       observations: rows,
                                       ...result,
                                     }),
@@ -621,7 +631,7 @@ function Workspace({ field }: { field: Field }) {
                               <span>{date(day)}</span>
                               <b>
                                 {value(day)}
-                                {kind === "lst" ? " K" : ""}
+                                {suffix}
                               </b>
                             </button>
                           ))}

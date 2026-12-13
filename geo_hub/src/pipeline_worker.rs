@@ -1,6 +1,6 @@
 //! Pipeline worker loop (batch S-7).
 //!
-//! A **serial** background worker that drains the SQLite job queue built in
+//! A bounded worker pool that drains the SQLite job queue built in
 //! `crate::pipeline`: recover orphaned `running` jobs on startup, then on
 //! every poll tick claim at most one ready job, execute it, and run the
 //! subscription cadence pass (due subscriptions -> `discover` jobs).
@@ -230,11 +230,18 @@ pub struct TickOutcome {
 /// tick — single-stepping in tests is deterministic and a cadence burst
 /// cannot starve the job it was scheduled after.
 pub async fn run_one_tick(ctx: &PipelineWorkerContext) -> Result<TickOutcome, PipelineError> {
+    run_lane_tick(ctx, true).await
+}
+
+async fn run_lane_tick(
+    ctx: &PipelineWorkerContext,
+    scheduler: bool,
+) -> Result<TickOutcome, PipelineError> {
     let mut outcome = TickOutcome::default();
     let now = Utc::now();
 
     // 1. Claim and execute at most one ready job.
-    if let Some(job) = pipeline::claim_next_job(&ctx.pool, now).await? {
+    if let Some(job) = pipeline::claim_parallel_job(&ctx.pool, now, scheduler).await? {
         outcome.claimed = true;
         outcome.job_id = Some(job.job_id.clone());
         outcome.kind = Some(job.kind);
@@ -265,6 +272,9 @@ pub async fn run_one_tick(ctx: &PipelineWorkerContext) -> Result<TickOutcome, Pi
         outcome.result = Some(result);
     }
 
+    if !scheduler {
+        return Ok(outcome);
+    }
     // 2. Cadence pass: due subscriptions produce discover jobs (job_key
     //    dedupe makes re-enqueueing an already-pending discover a no-op).
     for subscription in pipeline::due_subscriptions(&ctx.pool, now).await? {
@@ -292,13 +302,13 @@ pub async fn run_one_tick(ctx: &PipelineWorkerContext) -> Result<TickOutcome, Pi
     Ok(outcome)
 }
 
-/// Spawn the serial worker loop: reset orphaned `running` jobs once, then
+/// Spawn one provider scheduler with bounded local lanes: reset orphaned `running` jobs once, then
 /// tick every `pipeline.poll_interval_ms` until `shutdown_rx` flips to
 /// `true` (or its sender drops). After a tick that touched a remote
 /// provider, sleeps `pipeline.provider_min_delay_ms` before the next claim.
 pub fn spawn_pipeline_worker(
     ctx: PipelineWorkerContext,
-    mut shutdown_rx: watch::Receiver<bool>,
+    shutdown_rx: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         if *shutdown_rx.borrow() {
@@ -313,37 +323,57 @@ pub fn spawn_pipeline_worker(
             ),
             Err(err) => {
                 tracing::error!("pipeline worker failed to reset orphaned running jobs: {err}");
+                return;
             }
         }
 
-        let poll = Duration::from_millis(ctx.config.pipeline.poll_interval_ms.max(1));
-        let provider_delay = Duration::from_millis(ctx.config.pipeline.provider_min_delay_ms);
-        let mut ticker = tokio::time::interval(poll);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-        loop {
-            tokio::select! {
-                changed = shutdown_rx.changed() => {
-                    if changed.is_err() || *shutdown_rx.borrow() {
-                        tracing::info!("pipeline worker shutting down");
-                        break;
-                    }
-                }
-                _ = ticker.tick() => {
-                    match run_one_tick(&ctx).await {
-                        Ok(outcome) => {
-                            if outcome.hit_provider && !provider_delay.is_zero() {
-                                tokio::time::sleep(provider_delay).await;
-                            }
-                        }
-                        Err(err) => {
-                            tracing::warn!("pipeline worker tick failed: {err}");
-                        }
-                    }
-                }
+        let mut lanes = tokio::task::JoinSet::new();
+        for lane in 0..ctx.config.pipeline.concurrency.clamp(1, 8) {
+            lanes.spawn(run_lane(ctx.clone(), shutdown_rx.clone(), lane == 0));
+        }
+        while let Some(joined) = lanes.join_next().await {
+            if let Err(err) = joined {
+                tracing::error!("worker lane terminated: {err}");
             }
         }
     })
+}
+
+async fn run_lane(
+    ctx: PipelineWorkerContext,
+    mut shutdown_rx: watch::Receiver<bool>,
+    scheduler: bool,
+) {
+    let poll = Duration::from_millis(ctx.config.pipeline.poll_interval_ms.max(1));
+    let provider_delay = Duration::from_millis(ctx.config.pipeline.provider_min_delay_ms);
+    let mut ticker = tokio::time::interval(poll);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    while !*shutdown_rx.borrow() {
+        tokio::select! {
+            changed = shutdown_rx.changed() => {
+                if changed.is_err() || *shutdown_rx.borrow() {
+                    tracing::info!("pipeline worker shutting down");
+                    break;
+                }
+            }
+            _ = ticker.tick() => {
+                match run_lane_tick(&ctx,scheduler).await {
+                    Ok(outcome) => {
+                        if outcome.hit_provider && !provider_delay.is_zero() {
+                            tokio::select!{
+                                _=tokio::time::sleep(provider_delay)=>{},
+                                _=shutdown_rx.changed()=>break,
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!("pipeline worker tick failed: {err}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 // --- Job execution -----------------------------------------------------------

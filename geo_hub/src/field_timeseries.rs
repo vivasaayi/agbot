@@ -93,7 +93,9 @@ pub fn source_family(source_id: Option<&str>) -> &'static str {
         return "unknown";
     };
     let id = id.to_ascii_lowercase();
-    if id.contains("sentinel-2") || id.contains("sentinel2") || id.starts_with("sen2cor") {
+    if id.starts_with("drone-") || id.starts_with("drone:") {
+        "drone"
+    } else if id.contains("sentinel-2") || id.contains("sentinel2") || id.starts_with("sen2cor") {
         SOURCE_SENTINEL2
     } else if id.starts_with("hls") {
         SOURCE_HLS
@@ -187,7 +189,10 @@ fn point_in_polygon(point: (f64, f64), rings: &[serde_json::Value]) -> bool {
         })
 }
 
-pub(crate) fn geometry_contains(geometry: &serde_json::Value, point: (f64, f64)) -> Result<bool, String> {
+pub(crate) fn geometry_contains(
+    geometry: &serde_json::Value,
+    point: (f64, f64),
+) -> Result<bool, String> {
     let geometry = geometry.get("geometry").unwrap_or(geometry);
     if geometry.get("type").is_none() {
         let ring = geometry
@@ -1087,7 +1092,7 @@ mod tests {
         assert_eq!(source_family(Some("usgs:landsat_ot_c2_l2")), SOURCE_LANDSAT);
         assert_eq!(source_family(Some("hls-v2.0")), SOURCE_HLS);
         assert_eq!(source_family(Some("nasa:modis_terra")), SOURCE_MODIS);
-        assert_eq!(source_family(Some("drone-fleet")), "unknown");
+        assert_eq!(source_family(Some("drone-fleet")), "drone");
         assert_eq!(source_family(None), "unknown");
     }
 }

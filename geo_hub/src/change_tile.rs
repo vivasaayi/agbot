@@ -1,8 +1,6 @@
 //! Signed per-pixel differences at common Web Mercator centers.
-use crate::product_tiler::{
-    mercator_to_wgs84, Colormap, GridProjection, MercatorRect, RenderedTile, TileError, TILE_SIZE,
-};
-use raster_io::{GeoTiffReader, RasterWindow};
+use crate::product_tiler::{Colormap, MercatorRect, RenderedTile, TileError};
+use crate::tile_sampling::{centers, sample};
 use std::{collections::BTreeMap, path::Path};
 
 pub fn change_scale(kind: &str) -> Colormap {
@@ -14,71 +12,13 @@ pub fn change_scale(kind: &str) -> Colormap {
     }
 }
 
-// Group output samples by native TIFF chunk. Even a zoomed-out request
-// never requires two full decoded scenes in memory.
-fn sample(path: &Path, centers: &[(f64, f64)]) -> Result<Vec<f32>, TileError> {
-    let mut reader = GeoTiffReader::open(path)?;
-    let info = reader.info().clone();
-    let t = info.geo_transform.ok_or(TileError::MissingGeotransform)?;
-    let (cw, ch) = reader.chunk_dimensions();
-    if cw == 0 || ch == 0 || t.iter().any(|v| !v.is_finite()) || t[1] <= 0. || t[5] >= 0. {
-        return Err(TileError::MissingGeotransform);
-    }
-    let grid = GridProjection::for_grid(info.epsg.ok_or(TileError::MissingEpsg)?, t)?;
-    let mut chunks = BTreeMap::<(u32, u32), Vec<(usize, usize)>>::new();
-    for (index, &(lat, lon)) in centers.iter().enumerate() {
-        let Some((east, north)) = grid.grid_coords(lat, lon) else {
-            continue;
-        };
-        let (col, row) = ((east - t[0]) / t[1], (north - t[3]) / t[5]);
-        if !(0.0..f64::from(info.width)).contains(&col)
-            || !(0.0..f64::from(info.height)).contains(&row)
-        {
-            continue;
-        }
-        let (col, row) = (col as u32, row as u32);
-        let (x, y) = (col / cw * cw, row / ch * ch);
-        let stride = cw.min(info.width - x);
-        let offset = (row - y) as usize * stride as usize + (col - x) as usize;
-        chunks.entry((x, y)).or_default().push((index, offset));
-    }
-    let mut values = vec![f32::NAN; centers.len()];
-    let nodata = info.nodata.map(|v| v as f32);
-    for ((x, y), positions) in chunks {
-        let block = reader.read_window(RasterWindow {
-            x,
-            y,
-            width: cw.min(info.width - x),
-            height: ch.min(info.height - y),
-        })?;
-        for (index, offset) in positions {
-            if let Some(v) = block.value_as_f64(offset) {
-                let value = v as f32;
-                if Some(value) != nodata {
-                    values[index] = value
-                }
-            }
-        }
-    }
-    Ok(values)
-}
-
 pub(crate) fn render(
     selected: &Path,
     reference: &Path,
     kind: &str,
     rect: MercatorRect,
 ) -> Result<RenderedTile, TileError> {
-    let dx = (rect.max_x - rect.min_x) / f64::from(TILE_SIZE);
-    let dy = (rect.max_y - rect.min_y) / f64::from(TILE_SIZE);
-    let centers: Vec<_> = (0..TILE_SIZE * TILE_SIZE)
-        .map(|i| {
-            mercator_to_wgs84(
-                rect.min_x + (f64::from(i % TILE_SIZE) + 0.5) * dx,
-                rect.max_y - (f64::from(i / TILE_SIZE) + 0.5) * dy,
-            )
-        })
-        .collect();
+    let centers = centers(rect);
     let current = sample(selected, &centers)?;
     let baseline = sample(reference, &centers)?;
     let scale = change_scale(kind);

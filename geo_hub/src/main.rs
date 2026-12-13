@@ -15,8 +15,49 @@ fn init_logging(config: &HubConfig) {
     }
 }
 
+const USAGE: &str = "usage: geo_hub [migrate | seed-demo | catalog register <dir> [--farm-id <id>] | sen2cor run <input.SAFE> [output_dir] | backup <dest.db> | restore <src.db>]";
+
+#[derive(Clone, Copy)]
+enum Command<'a> {
+    Serve,
+    Migrate,
+    SeedDemo,
+    Backup(&'a str),
+    Restore(&'a str),
+    Register(&'a str, Option<&'a str>),
+    Sen2Cor(&'a str, Option<&'a str>),
+}
+
+fn parse_command<'a>(args: &[&'a str]) -> anyhow::Result<Command<'a>> {
+    Ok(match args {
+        [] => Command::Serve,
+        ["migrate"] => Command::Migrate,
+        ["seed-demo"] => Command::SeedDemo,
+        ["backup", dest] => Command::Backup(dest),
+        ["restore", src] => Command::Restore(src),
+        ["catalog", "register", dir] => Command::Register(dir, None),
+        ["catalog", "register", dir, "--farm-id", farm] if !farm.trim().is_empty() => {
+            Command::Register(dir, Some(farm))
+        }
+        ["sen2cor", "run", input] => Command::Sen2Cor(input, None),
+        ["sen2cor", "run", input, dir] => Command::Sen2Cor(input, Some(dir)),
+        _ => bail!("{USAGE}"),
+    })
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Help and parse failures must never migrate or seed the default database.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
+    {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let command = parse_command(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
+
     // Load configuration (from GEO_HUB_* env vars or geo_hub.{toml}) before
     // logging so the log format can be configured.
     let config = HubConfig::load().context("failed to load hub config")?;
@@ -25,20 +66,18 @@ async fn main() -> anyhow::Result<()> {
         .ensure_data_dirs()
         .context("failed to create data directories")?;
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
-
     // Database file management runs before opening a pool or bootstrapping:
     // restore replaces the database file, and bootstrap would otherwise
     // recreate/seed it first.
-    match args.as_slice() {
-        [cmd, dest] if cmd == "backup" => {
+    match command {
+        Command::Backup(dest) => {
             let path = geo_hub::backup::backup_database(&config, std::path::Path::new(dest))
                 .await
                 .context("backup failed")?;
             println!("backup written to {}", path.display());
             return Ok(());
         }
-        [cmd, src] if cmd == "restore" => {
+        Command::Restore(src) => {
             geo_hub::backup::restore_database(&config, std::path::Path::new(src))
                 .await
                 .context("restore failed")?;
@@ -53,7 +92,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("failed to connect database")?;
 
-    if args.as_slice() == ["migrate"] {
+    if matches!(command, Command::Migrate) {
         println!(
             "Database schema version {}",
             db::schema_version(&pool).await?
@@ -69,13 +108,13 @@ async fn main() -> anyhow::Result<()> {
 
     // Subcommands: `geo_hub catalog register <dir>` walks product_record.json
     // sidecars and registers them; no args runs the server.
-    match args.as_slice() {
-        [cmd] if cmd == "seed-demo" => {
+    match command {
+        Command::SeedDemo => {
             geo_hub::bootstrap::seed_demo(&pool, &config.bootstrap.org_id).await?;
             println!("Sample data available: farm-demo / field-demo");
             Ok(())
         }
-        [] => {
+        Command::Serve => {
             info!(
                 bind = %config.bind_address,
                 runtime_mode = %config.runtime_mode,
@@ -84,12 +123,7 @@ async fn main() -> anyhow::Result<()> {
             );
             serve(config, pool).await
         }
-        [cmd, sub, dir, rest @ ..] if cmd == "catalog" && sub == "register" => {
-            let farm = match rest {
-                [] => None,
-                [flag, id] if flag == "--farm-id" && !id.trim().is_empty() => Some(id.as_str()),
-                _ => bail!("usage: geo_hub catalog register <dir> [--farm-id <id>]"),
-            };
+        Command::Register(dir, farm) => {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
             let report =
                 catalog::register_sidecars_for_farm(&pool, std::path::Path::new(dir), &now, farm)
@@ -109,11 +143,10 @@ async fn main() -> anyhow::Result<()> {
                 bail!("{} sidecar(s) failed to register", report.failed.len())
             }
         }
-        [cmd, sub, input, rest @ ..] if cmd == "sen2cor" && sub == "run" && rest.len() <= 1 => {
-            let output_dir = match rest {
-                [dir] => std::path::PathBuf::from(dir),
-                _ => config.data_root.join("sen2cor"),
-            };
+        Command::Sen2Cor(input, output) => {
+            let output_dir = output
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| config.data_root.join("sen2cor"));
             let outcome = geo_hub::sen2cor::run_sen2cor(
                 &pool,
                 &geo_hub::sen2cor::SystemProcessRunner,
@@ -132,8 +165,8 @@ async fn main() -> anyhow::Result<()> {
             );
             Ok(())
         }
-        _ => {
-            bail!("usage: geo_hub [catalog register <dir> [--farm-id <id>] | sen2cor run <input.SAFE> [output_dir] | backup <dest.db> | restore <src.db>]")
+        Command::Migrate | Command::Restore(_) | Command::Backup(_) => {
+            unreachable!("handled before bootstrap")
         }
     }
 }

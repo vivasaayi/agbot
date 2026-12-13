@@ -459,6 +459,56 @@ pub struct RenderedTile {
     pub transparent_reasons: BTreeMap<String, usize>,
 }
 
+fn paint_pixels(count: usize, mut color: impl FnMut(usize) -> Option<[u8; 3]>) -> RenderedTile {
+    let mut rgba = vec![0; count * 4];
+    let mut opaque_pixels = 0;
+    for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        if let Some(rgb) = color(index) {
+            pixel[..3].copy_from_slice(&rgb);
+            pixel[3] = 255;
+            opaque_pixels += 1;
+        }
+    }
+    RenderedTile {
+        rgba,
+        opaque_pixels,
+        transparent_reasons: BTreeMap::from([(
+            "nodata_or_outside_grid".into(),
+            count - opaque_pixels,
+        )]),
+    }
+}
+
+/// Read only the TIFF chunks containing requested XYZ pixel centers.
+pub fn render_windowed(
+    path: &Path,
+    scale: &Colormap,
+    rect: MercatorRect,
+) -> Result<RenderedTile, TileError> {
+    let values = crate::tile_sampling::sample(path, &crate::tile_sampling::centers(rect))?;
+    Ok(paint_pixels(values.len(), |i| {
+        values[i].is_finite().then(|| scale.rgb(values[i]))
+    }))
+}
+
+pub(crate) fn render_rgb_windowed(
+    paths: [&Path; 3],
+    stretch: RgbStretch,
+    rect: MercatorRect,
+) -> Result<RenderedTile, TileError> {
+    let centers = crate::tile_sampling::centers(rect);
+    let bands = paths
+        .into_iter()
+        .map(|path| crate::tile_sampling::sample(path, &centers))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(paint_pixels(centers.len(), |i| {
+        bands
+            .iter()
+            .all(|band| band[i].is_finite())
+            .then(|| std::array::from_fn(|c| stretch.channel(c, bands[c][i])))
+    }))
+}
+
 /// Render one Web Mercator tile from a tile source. Every output pixel
 /// center is projected Mercator -> WGS84 -> the source grid (UTM meters or
 /// geographic degrees) and nearest-sampled; pixels outside the grid, outside

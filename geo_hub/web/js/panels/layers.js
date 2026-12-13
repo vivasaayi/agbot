@@ -2,6 +2,7 @@
 // products as toggleable tile layers with an opacity slider. Backend URLs via
 // api.js only.
 
+import { layerLabel } from "../../gis/client.mjs";
 import { apiGet, catalogProductsPath } from "../api.js";
 import {
   addCatalogProductLayer,
@@ -28,7 +29,7 @@ function layerRow(sceneId, product) {
 
   const label = document.createElement("label");
   label.htmlFor = toggle.id;
-  label.textContent = `${kind}${product.quality_summary?.simulation ? " (simulation)" : ""}`;
+  label.textContent = `${layerLabel(kind)}${product.quality_summary?.simulation ? " (simulation)" : ""}`;
 
   const opacity = document.createElement("input");
   opacity.type = "range";

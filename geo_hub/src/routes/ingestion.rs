@@ -84,14 +84,21 @@ pub async fn ingest_drone_session(
     use crate::ingest_contract::IngestError;
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let actor = provenance::ActorIdentity::system("geo_hub:drone-ingest");
-    let receipt = crate::ingest_contract::commit_drone_ingest(&state.pool, &manifest, &actor, &now)
-        .await
-        .map_err(|err| match err {
-            IngestError::InvalidManifest(_)
-            | IngestError::DuplicateSession(_)
-            | IngestError::InvalidSourceKind(_) => AppError::BadRequest(err.to_string()),
-            other => AppError::Anyhow(Error::new(other)),
-        })?;
+    let receipt = crate::ingest_contract::commit_drone_ingest(
+        &state.pool,
+        &state.config.data_root,
+        manifest,
+        &actor,
+        &now,
+    )
+    .await
+    .map_err(|err| match err {
+        IngestError::InvalidManifest(_)
+        | IngestError::InvalidCapture
+        | IngestError::DuplicateSession(_)
+        | IngestError::InvalidSourceKind(_) => AppError::BadRequest(err.to_string()),
+        other => AppError::Anyhow(Error::new(other)),
+    })?;
     Ok(Json(receipt))
 }
 

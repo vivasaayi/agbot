@@ -2,6 +2,10 @@
 
 Axum service for ingesting scene metadata and serving geospatial products to clients like `geo_viewer`.
 
+See the [GIS runtime guide](../docs/ops/gis-runtime.md) for worker configuration,
+raster and history access, [PostGIS migration](../docs/ops/postgis.md) and
+[sensor validation](../docs/ops/sensor-validation.md).
+
 ## Current status
 
 - ✅ Health endpoints: `/health`, `/ready`

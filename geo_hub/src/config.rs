@@ -64,6 +64,8 @@ impl Default for LandsatConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineConfig {
+    /// Total lanes including the provider scheduler.
+    pub concurrency: usize,
     /// Master switch for the background satellite pipeline worker.
     pub enabled: bool,
     /// How often the worker polls the job queue for ready work.
@@ -96,6 +98,7 @@ pub struct PipelineConfig {
 impl Default for PipelineConfig {
     fn default() -> Self {
         Self {
+            concurrency: 1,
             enabled: false,
             poll_interval_ms: 1000,
             provider_min_delay_ms: 250,
@@ -115,6 +118,9 @@ impl Default for PipelineConfig {
 
 impl PipelineConfig {
     fn validate(&self) -> Result<()> {
+        if !(1..=8).contains(&self.concurrency) {
+            return Err(anyhow!("pipeline.concurrency must be 1 to 8"));
+        }
         if !(0.0..=1.0).contains(&self.qa_min_confidence) {
             return Err(anyhow!(
                 "pipeline.qa_min_confidence must be between 0 and 1"
@@ -244,6 +250,10 @@ pub struct ObservabilityConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct StorageConfig {
+    /// Maximum retained tile payload bytes. Zero bypasses disk caching.
+    pub tile_cache_bytes: Option<u64>,
+    /// Path to a private file containing the PostGIS reader connection URL.
+    pub postgis_url_file: Option<PathBuf>,
     /// When true, a product's on-disk artifact is deleted as it is superseded,
     /// so regenerated rasters (monthly composites, climatologies, phenology)
     /// don't accumulate unbounded and exhaust the data volume. Off by default

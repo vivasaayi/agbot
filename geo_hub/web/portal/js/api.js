@@ -23,6 +23,7 @@ export const endpoints = {
   me: "/api/portal/me",
   farms: "/api/portal/farms",
   fields: "/api/portal/fields",
+  pullWeather: "/api/weather/forecasts/pull",
   fieldOverview: "/api/portal/fields/:field_id/overview",
   reports: "/api/portal/reports",
   reportRead: "/api/portal/reports/:report_id/read",
@@ -312,4 +313,10 @@ export function catalogTileBlob(productId, coordinates) {
 
 export function downloadReport(reportId) {
   return requestBlob(buildPath(endpoints.reportDownload, {report_id: reportId}));
+}
+
+export function pullWeather(fieldId, latitude, longitude) {
+  return request("POST", endpoints.pullWeather, {
+    body: { field_id: fieldId, provider: "open-meteo", latitude, longitude },
+  });
 }

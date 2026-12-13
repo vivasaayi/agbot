@@ -336,6 +336,7 @@ mod provenance_routes;
 mod satellite;
 mod scenes_layers;
 mod soil_iot_routes;
+pub(crate) mod spatial;
 mod stac;
 mod sustainability;
 mod water_extent_routes;
@@ -372,7 +373,7 @@ pub use pipeline_routes::*;
 pub use plugins::*;
 pub use portal::*;
 pub use portal_onboarding::*;
-pub use product_tiles::*;
+pub(crate) use product_tiles::*;
 pub use proposals::*;
 pub use provenance_routes::*;
 pub use satellite::*;
@@ -1194,6 +1195,8 @@ pub struct CollaborationPresenceListQuery {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct TimeSeriesPointListQuery {
+    pub limit: Option<u32>,
+    pub cursor: Option<String>,
     pub entity_ref: Option<String>,
     pub metric: Option<String>,
     pub start: Option<String>,
@@ -1581,31 +1584,6 @@ async fn find_product_file_on_disk(
     select_preferred_product_path(&mut entries).await
 }
 
-async fn tile_cache_path(
-    state: &AppState,
-    scene_id: &str,
-    kind: &str,
-    product_path: &FsPath,
-    z: u8,
-    x: u32,
-    y: u32,
-) -> AppResult<PathBuf> {
-    // On-demand tiles are cached under a source fingerprint so regenerated products
-    // naturally miss the old cache path without needing synchronous cleanup work.
-    let fingerprint = product_cache_fingerprint(product_path).await?;
-    Ok(state
-        .config
-        .data_root
-        .join("scenes")
-        .join(scene_id)
-        .join("tile_cache")
-        .join(kind)
-        .join(fingerprint)
-        .join(z.to_string())
-        .join(x.to_string())
-        .join(format!("{y}.png")))
-}
-
 async fn product_cache_fingerprint(path: &FsPath) -> AppResult<String> {
     let metadata = fs::metadata(path)
         .await
@@ -1614,7 +1592,7 @@ async fn product_cache_fingerprint(path: &FsPath) -> AppResult<String> {
         .modified()
         .ok()
         .and_then(|value| value.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map(|value| value.as_secs())
+        .map(|value| value.as_nanos())
         .unwrap_or_default();
 
     Ok(format!("{}-{}", metadata.len(), modified_epoch))
@@ -5505,7 +5483,7 @@ async fn insert_tractor_command_audit(
 }
 
 async fn insert_weather_forecast_record(
-    state: &AppState,
+    conn: &mut sqlx::SqliteConnection,
     field_id: &str,
     record: &WeatherForecastRecord,
     latitude: f64,
@@ -5533,7 +5511,7 @@ async fn insert_weather_forecast_record(
     .bind(latitude)
     .bind(longitude)
     .bind(created_at)
-    .execute(&state.pool)
+    .execute(&mut *conn)
     .await
     .map_err(Error::from)?;
 
@@ -5541,7 +5519,7 @@ async fn insert_weather_forecast_record(
 }
 
 async fn insert_weather_time_series_points(
-    state: &AppState,
+    conn: &mut sqlx::SqliteConnection,
     field_id: &str,
     record: &WeatherForecastRecord,
     created_at: String,
@@ -5562,8 +5540,8 @@ async fn insert_weather_time_series_points(
         ("humidity_percent", &record.vars.humidity_percent),
         ("radiation_w_m2", &record.vars.radiation_w_m2),
     ] {
-        insert_time_series_point_record(
-            state,
+        insert_series_point(
+            conn,
             &SeriesPoint {
                 entity_ref: record.field_ref.clone(),
                 metric: metric.to_string(),
@@ -5813,6 +5791,15 @@ async fn insert_time_series_point_record(
     point: &SeriesPoint,
     metadata_json: Option<String>,
 ) -> AppResult<()> {
+    let mut conn = state.pool.acquire().await.map_err(Error::from)?;
+    insert_series_point(&mut conn, point, metadata_json).await
+}
+
+async fn insert_series_point(
+    conn: &mut sqlx::SqliteConnection,
+    point: &SeriesPoint,
+    metadata_json: Option<String>,
+) -> AppResult<()> {
     let scalar_value = match &point.value {
         SeriesValue::Scalar { value } => *value,
         SeriesValue::Raster(_) => {
@@ -5838,7 +5825,7 @@ async fn insert_time_series_point_record(
     .bind(&point.source_ref)
     .bind(&point.created_at)
     .bind(metadata_json)
-    .execute(&state.pool)
+    .execute(conn)
     .await
     .map_err(Error::from)?;
 

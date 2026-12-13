@@ -4,6 +4,7 @@
 //! `use super::*`.
 
 #![allow(clippy::too_many_arguments)]
+mod provider;
 use super::*;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -33,6 +34,27 @@ pub async fn pull_weather_forecast(
     let field_ref = canonical_weather_field_ref(&field_id);
     let provider = normalize_optional_text(Some(request.provider))
         .ok_or_else(|| AppError::BadRequest("weather provider is required".to_string()))?;
+    let live = provider.eq_ignore_ascii_case("open-meteo");
+    if live {
+        let raw: String = sqlx::query_scalar("SELECT boundary_json FROM fields WHERE field_id=?")
+            .bind(&field_id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(Error::from)?;
+        let shape = serde_json::from_str(&raw).map_err(Error::from)?;
+        if request.fetched_at.is_some()
+            || request.valid_time.is_some()
+            || !crate::field_timeseries::geometry_contains(
+                &shape,
+                (request.longitude, request.latitude),
+            )
+            .unwrap_or(false)
+        {
+            return Err(AppError::UnprocessableEntity(
+                "Choose a location inside the field and omit forecast timestamps".into(),
+            ));
+        }
+    }
     let fetched_at =
         normalize_optional_text(request.fetched_at).unwrap_or_else(current_record_timestamp);
 
@@ -44,13 +66,22 @@ pub async fn pull_weather_forecast(
             "Weather fixtures are disabled in live or session-required mode.".into(),
         ));
     }
-    if provider.eq_ignore_ascii_case("unreachable") {
+    let forecast = if live {
+        provider::fetch(request.latitude, request.longitude).await
+    } else {
+        None
+    };
+    if provider.eq_ignore_ascii_case("unreachable") || (live && forecast.is_none()) {
         let failure = weather_fetch_failure_record(
             format!("weather-fetch-failure-{}", Uuid::new_v4()),
             field_ref,
             provider,
             fetched_at,
-            "provider unreachable".to_string(),
+            if live {
+                "forecast unavailable or invalid".into()
+            } else {
+                "provider unreachable".into()
+            },
         )
         .map_err(weather_ingest_error)?;
         insert_weather_fetch_failure(
@@ -65,14 +96,17 @@ pub async fn pull_weather_forecast(
         return Ok((StatusCode::BAD_GATEWAY, Json(failure)).into_response());
     }
 
-    let provider_response =
-        sample_weather_provider_response(&provider, fetched_at, request.valid_time)?;
+    let provider_response = match forecast {
+        Some(data) => data,
+        None => sample_weather_provider_response(&provider, fetched_at, request.valid_time)?,
+    };
     let records = normalize_weather_provider_forecast(field_ref, provider_response)
         .map_err(weather_ingest_error)?;
+    let mut tx = state.pool.begin().await.map_err(Error::from)?;
     for record in &records {
         let created_at = current_record_timestamp();
         insert_weather_forecast_record(
-            &state,
+            &mut tx,
             &field_id,
             record,
             request.latitude,
@@ -80,9 +114,10 @@ pub async fn pull_weather_forecast(
             created_at.clone(),
         )
         .await?;
-        insert_weather_time_series_points(&state, &field_id, record, created_at).await?;
+        insert_weather_time_series_points(&mut tx, &field_id, record, created_at).await?;
     }
 
+    tx.commit().await.map_err(Error::from)?;
     Ok(Json(records).into_response())
 }
 

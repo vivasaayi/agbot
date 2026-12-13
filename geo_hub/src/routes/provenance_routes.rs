@@ -14,7 +14,7 @@ pub async fn list_time_series_points(
     identity: portal::OptionalPortalIdentity,
     Query(query): Query<TimeSeriesPointListQuery>,
     State(state): State<AppState>,
-) -> AppResult<Json<Vec<TimeSeriesPointResponse>>> {
+) -> AppResult<impl axum::response::IntoResponse> {
     let entity_ref = normalize_optional_text(query.entity_ref)
         .ok_or_else(|| AppError::BadRequest("entity_ref is required".to_string()))?;
     if let Some(org) = identity.org_id() {
@@ -32,29 +32,70 @@ pub async fn list_time_series_points(
     let metric = normalize_optional_text(query.metric);
     let start = normalize_optional_text(query.start);
     let end = normalize_optional_text(query.end);
-    let rows = sqlx::query(
-        r#"
-        SELECT entity_ref, metric, t, value_kind, scalar_value, source_ref, created_at, metadata_json
-        FROM time_series_points
-        WHERE entity_ref = ?1
-          AND (?2 IS NULL OR metric = ?2)
-          AND (?3 IS NULL OR t >= ?3)
-          AND (?4 IS NULL OR t <= ?4)
-        ORDER BY t ASC, metric ASC, source_ref ASC
-        "#,
-    )
-    .bind(entity_ref)
-    .bind(metric)
-    .bind(start)
-    .bind(end)
-    .fetch_all(&state.pool)
-    .await
-    .map_err(Error::from)?;
-
-    rows.into_iter()
-        .map(|row| decode_time_series_point_response(&row))
-        .collect::<AppResult<Vec<_>>>()
-        .map(Json)
+    let paged = query.limit.is_some() || query.cursor.is_some();
+    let limit = query.limit.unwrap_or(250);
+    if !(1..=1000).contains(&limit) {
+        return Err(AppError::BadRequest("limit must be 1 to 1000".into()));
+    }
+    let after = query
+        .cursor
+        .as_deref()
+        .map(|v| {
+            serde_json::from_str::<(String, String, String)>(v)
+                .map_err(|_| AppError::BadRequest("Invalid time series cursor".into()))
+        })
+        .transpose()?;
+    let mut sql=sqlx::QueryBuilder::<sqlx::Sqlite>::new("SELECT entity_ref,metric,t,value_kind,scalar_value,source_ref,created_at,metadata_json FROM time_series_points WHERE entity_ref=");
+    sql.push_bind(entity_ref);
+    if let Some(metric) = metric {
+        sql.push(" AND metric=").push_bind(metric);
+    }
+    if let Some(start) = start {
+        sql.push(" AND t>=").push_bind(start);
+    }
+    if let Some(end) = end {
+        sql.push(" AND t<=").push_bind(end);
+    }
+    if let Some((t, m, id)) = after {
+        sql.push(" AND (t,metric,source_ref) > (")
+            .push_bind(t)
+            .push(",")
+            .push_bind(m)
+            .push(",")
+            .push_bind(id)
+            .push(")");
+    }
+    sql.push(" ORDER BY t,metric,source_ref LIMIT ")
+        .push_bind(if paged { i64::from(limit) + 1 } else { 10001 });
+    let rows = sql
+        .build()
+        .fetch_all(&state.pool)
+        .await
+        .map_err(Error::from)?;
+    let more = paged && rows.len() > limit as usize;
+    if !paged && rows.len() > 10000 {
+        return Err(AppError::UnprocessableEntity(
+            "Use limit and cursor for histories above 10000 points".into(),
+        ));
+    }
+    let items = rows
+        .iter()
+        .take(rows.len() - usize::from(more))
+        .map(decode_time_series_point_response)
+        .collect::<AppResult<Vec<_>>>()?;
+    let data = if paged {
+        let next = items
+            .last()
+            .filter(|_| more)
+            .map(|r| serde_json::json!([r.t, r.metric, r.source_ref]).to_string());
+        serde_json::json!({"items":items,"next_cursor":next})
+    } else {
+        serde_json::json!(items)
+    };
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+        Json(data),
+    ))
 }
 
 pub async fn list_provenance_lineage_records(

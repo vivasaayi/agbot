@@ -43,8 +43,10 @@ Select a pixel or zone, keep all sources visible and load the desired dates.
 **Fused trend** appears only with enough matching evidence. **Daily values**
 lists the aligned values and **Raw trend** restores the original chart.
 The imagery, change tiles, zone exports and raw readings always retain their
-original values. Date filters, loading older pages and moving the selection
-recompute the fit in Atlas. **Export fusion evidence** saves the method,
+original values. **Geo Hub analysis** uses the server fit for a single
+page. **Browser analysis** recomputes one fit over all loaded observations
+when you combine pages or the server lacks a matching version 1 fit.
+**Export fusion evidence** saves the calculation engine, method, unit,
 geometry, raw products, fit coefficients, errors and daily contributors as
 private JSON.
 
@@ -97,6 +99,21 @@ loaded rows. **Save GeoJSON** also includes the boundary and each row's source
 and quality evidence. Load older dates first to include them in either file.
 Treat these exports as private farm data.
 
+## Shared web client
+
+`web/gis/client.mjs` supplies the layer registry and observation requests.
+The Atlas, Explorer and Leaflet clients share product labels. The portal uses
+the same metadata in the field chart. Zone CSV and GeoJSON exports carry
+`unit` as `1` for dimensionless indices or `K` for land surface temperature.
+The SDK uses WGS84 longitude/latitude pairs. `web/gis/observations.d.ts`
+defines the request, page, observations and fusion evidence.
+
+`loadObservations(query, pages, read, previous)` accepts a target page count
+and a client-provided, authenticated `read(path, body)` callback. Use GET
+when the body is absent and POST with JSON otherwise. Omit `previous` for
+a fresh request. The SDK reuses earlier pages only for an identical query.
+Pass a cancellation signal to the transport when a selection can change.
+
 ## Server contract
 
 `GET /api/portal/fields/:field_id/observations` requires a portal identity.
@@ -108,7 +125,8 @@ The server checks ownership and returns 404 for inaccessible fields.
 | `latitude`, `longitude` | Both omitted for metadata only, or both supplied in WGS84 degrees. Outside-field points return 422. |
 | `start`, `end` | Optional inclusive UTC calendar days, YYYY-MM-DD. |
 | `source` | Optional family from `sources`, shared with field-level series. |
-| `offset` | Zero-based, 32 newest first per page. Advance by the number returned while `more` is true. Reload after ingestion to refresh ordering. |
+| `cursor` | Pass the opaque `next_cursor` from the previous page, keeping the same filters and geometry. Each page returns up to 32 records, newest first. |
+| `offset` | Compatibility fallback when no cursor is available. Advance by the number returned while `more` is true. Omit when passing a cursor. |
 
 The response includes the field boundary, legend domain and colors, source
 families and dated observations. Only registered or published L2 GeoTIFF

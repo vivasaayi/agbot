@@ -3611,46 +3611,90 @@ fn data_type_capture_kind(data_type: &DataType) -> &'static str {
     }
 }
 
-/// Serialize a completed capture session into a
-/// [`shared::drone_ingest::DroneIngestManifest`] for catalog ingestion. Only
-/// records backing an actual captured file (with a `file_path`) become L0
-/// captures; each carries its stored integrity checksum. The capture health is
-/// attached as the ingest quality summary.
+/// Hash completed files, including each member of a multispectral stack.
+/// Supply the local session directory in scene.data_path. Stage that directory
+/// under the Hub scenes root using the same basename and relative file layout.
+/// The storage record checksum covers record JSON and cannot attest file bytes.
 pub fn export_ingest_manifest(
     source_id: &str,
     session_id: Uuid,
-    scene: shared::drone_ingest::DroneIngestScene,
+    mut scene: shared::drone_ingest::DroneIngestScene,
     records: &[FlightDataRecord],
     health: &CaptureHealth,
-) -> shared::drone_ingest::DroneIngestManifest {
-    let captures = records
-        .iter()
-        .filter_map(|record| {
-            let file_path = record.file_path.as_ref()?;
-            Some(shared::drone_ingest::DroneCapture {
-                capture_id: record.id.to_string(),
-                kind: data_type_capture_kind(&record.data_type).to_string(),
-                file_path: file_path.to_string_lossy().to_string(),
-                checksum_sha256: record
-                    .metadata
-                    .get(INTEGRITY_CHECKSUM_KEY)
-                    .cloned()
-                    .unwrap_or_default(),
-                size_bytes: record.size_bytes,
+) -> Result<shared::drone_ingest::DroneIngestManifest> {
+    let session_dir = Path::new(&scene.data_path).canonicalize()?;
+    anyhow::ensure!(session_dir.is_dir(), "expected a local session directory");
+    scene.data_path = session_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| anyhow::anyhow!("invalid scene directory"))?
+        .to_string();
+    let mut captures = Vec::new();
+    for record in records {
+        anyhow::ensure!(
+            record.session_id == session_id,
+            "capture belongs to a different session"
+        );
+        let mut add = |path: &Path, band: Option<String>| -> Result<()> {
+            let path = path.canonicalize()?;
+            let relative = path
+                .strip_prefix(&session_dir)
+                .map_err(|_| anyhow::anyhow!("file outside session directory"))?;
+            anyhow::ensure!(path.is_file(), "expected a regular capture file");
+            let file = std::fs::File::open(&path)?;
+            let meta = file.metadata()?;
+            anyhow::ensure!(meta.is_file(), "expected regular capture file");
+            let (size_bytes, checksum_sha256) =
+                shared::drone_ingest::copy_capture(file, std::io::sink())?;
+            anyhow::ensure!(
+                meta.len() == size_bytes,
+                "capture size changed during export"
+            );
+            let capture_id = match &band {
+                Some(name) => format!("{}:{}", record.id, name),
+                None => record.id.to_string(),
+            };
+            captures.push(shared::drone_ingest::DroneCapture {
+                capture_id,
+                kind: data_type_capture_kind(&record.data_type).into(),
+                file_path: relative
+                    .to_str()
+                    .ok_or_else(|| anyhow::anyhow!("non-UTF8 capture path"))?
+                    .into(),
+                band,
+                calibration_ref: Some(record.calibration_ref.clone()),
+                size_bytes,
+                checksum_sha256,
                 captured_at: record.timestamp.to_rfc3339(),
-            })
-        })
-        .collect();
-
-    shared::drone_ingest::DroneIngestManifest {
+            });
+            Ok(())
+        };
+        if record.metadata.get("schema").map(String::as_str) == Some("multispectral/tiff-stack") {
+            let files: Vec<(String, PathBuf)> = serde_json::from_str(
+                record
+                    .metadata
+                    .get("band_files")
+                    .ok_or_else(|| anyhow::anyhow!("missing band files"))?,
+            )?;
+            anyhow::ensure!(!files.is_empty(), "empty multispectral stack");
+            for (band, path) in files {
+                add(&path, Some(band))?;
+            }
+        } else if let Some(path) = record.file_path.as_ref() {
+            add(path, None)?;
+        }
+    }
+    let manifest = shared::drone_ingest::DroneIngestManifest {
         source_id: source_id.to_string(),
         session_id: session_id.to_string(),
         platform: None,
         sensor: Some(scene.sensor.clone()),
         scene,
         captures,
-        quality: serde_json::to_value(health).ok(),
-    }
+        quality: Some(serde_json::to_value(health)?),
+    };
+    manifest.validate()?;
+    Ok(manifest)
 }
 
 #[cfg(test)]
@@ -3686,7 +3730,10 @@ mod ingest_manifest_tests {
             4096,
         )
         .unwrap();
-        image.file_path = Some(std::path::PathBuf::from("scenes/s1/ms.tif"));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("ms.tif");
+        std::fs::write(&path, b"abc").unwrap();
+        image.file_path = Some(path.clone());
         image
             .metadata
             .insert(INTEGRITY_CHECKSUM_KEY.to_string(), "deadbeef".to_string());
@@ -3711,21 +3758,72 @@ mod ingest_manifest_tests {
             scene_id: "scene-1".to_string(),
             sensor: "ms-1".to_string(),
             acquired_at: Utc::now().to_rfc3339(),
-            data_path: "scenes/s1".to_string(),
+            data_path: tmp.path().to_str().unwrap().into(),
             metadata_json: "{}".to_string(),
         };
         let manifest = export_ingest_manifest(
             "drone-1",
             session_id,
-            scene,
-            &[image, telemetry],
+            scene.clone(),
+            &[image.clone(), telemetry],
             &CaptureHealth::default(),
-        );
+        )
+        .unwrap();
 
         // Only the file-backed capture is exported; telemetry is skipped.
         assert_eq!(manifest.captures.len(), 1);
         assert_eq!(manifest.captures[0].kind, "multispectral_capture");
-        assert_eq!(manifest.captures[0].checksum_sha256, "deadbeef");
+        assert_eq!(manifest.captures[0].size_bytes, 3);
+        assert_eq!(manifest.captures[0].file_path, "ms.tif");
+        assert_eq!(
+            manifest.scene.data_path,
+            tmp.path().file_name().unwrap().to_str().unwrap()
+        );
+        assert_eq!(
+            manifest.captures[0].checksum_sha256,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" // pragma: allowlist secret - SHA256 of abc
+        );
+        let band = |name: &str| MultispectralBandCapture {
+            name: name.into(),
+            file_path: tmp.path().join(name),
+            width: 1,
+            height: 1,
+            exposure_time_ms: 10,
+            gain: 1.,
+        };
+        let bands = MultispectralCaptureManifest {
+            expected_bands: vec!["Red".into(), "NIR".into()],
+            bands: vec![band("Red"), band("NIR")],
+        };
+        let stack = multispectral_capture_to_record(
+            image.flight_id,
+            image.drone_id,
+            &bands,
+            FlightDataProvenance::complete(
+                session_id,
+                "ms-1".into(),
+                image.gps_coords.unwrap(),
+                image.timestamp,
+                "cal-1".into(),
+            ),
+        )
+        .unwrap();
+        let export = || {
+            export_ingest_manifest(
+                "drone-1",
+                session_id,
+                scene.clone(),
+                std::slice::from_ref(&stack),
+                &CaptureHealth::default(),
+            )
+        };
+        std::fs::write(tmp.path().join("Red"), b"red").unwrap();
+        assert!(export().is_err());
+        std::fs::write(tmp.path().join("NIR"), b"near infrared").unwrap();
+        let data = export().unwrap();
+        assert_eq!(data.captures.len(), 2);
+        assert_eq!(data.captures[1].band.as_deref(), Some("NIR"));
+        assert_eq!(data.captures[1].calibration_ref.as_deref(), Some("cal-1"));
         assert_eq!(manifest.session_id, session_id.to_string());
         assert!(manifest.validate().is_ok());
     }

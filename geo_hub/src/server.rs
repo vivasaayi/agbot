@@ -141,6 +141,12 @@ pub fn build_router(state: AppState) -> Router {
             "/api/ingest/landsat/derive",
             post(routes::derive_landsat_product_route),
         )
+        .route(
+            "/api/spatial/search",
+            get(routes::spatial::search).layer::<_, std::convert::Infallible>(axum::Extension(
+                routes::spatial::Projection::load(state.config.storage.postgis_url_file.as_deref()),
+            )),
+        )
         .route("/api/catalog/sources", get(routes::list_catalog_sources))
         .route(
             "/api/catalog/products",
@@ -1276,7 +1282,8 @@ pub fn build_router(state: AppState) -> Router {
         router
     };
 
-    router.with_state(state)
+    let cache = Arc::new(crate::tile_cache::TileCache::new(&state.config));
+    router.layer(axum::Extension(cache)).with_state(state)
 }
 
 /// Start the geo_hub HTTP server using configuration and resources.
@@ -1291,9 +1298,27 @@ pub async fn serve(config: HubConfig, pool: crate::db::DbPool) -> Result<()> {
 
     let router = build_router(state);
 
-    // Satellite pipeline worker (batch S-8): a serial background loop that
-    // drains the job queue and runs the subscription cadence pass. Off by
-    // default (`[pipeline] enabled = false`), so tests/CI are unaffected.
+    // Startup recovery resets running rows. Do not let another process
+    // recover active work while this pool is using the same SQLite queue.
+    let _worker_lock = if shared_config.pipeline.enabled {
+        if let Some(path) = shared_config.database_file_path() {
+            let mut name = path.canonicalize()?.into_os_string();
+            name.push(".worker.lock");
+            let file = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(name)?;
+            file.try_lock()
+                .map_err(|_| anyhow::anyhow!("could not exclusively lock the GIS worker queue"))?;
+            Some(file)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let (worker_shutdown_tx, worker_shutdown_rx) = watch::channel(false);
     let worker_handle = if shared_config.pipeline.enabled {
         info!("satellite pipeline worker enabled");

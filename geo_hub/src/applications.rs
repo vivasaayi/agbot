@@ -122,6 +122,17 @@ pub async fn record_run(
         let product = catalog::get_product(pool, product_id)
             .await?
             .ok_or_else(|| ApplicationError::InputNotFound(product_id.clone()))?;
+        if product
+            .field_id
+            .as_deref()
+            .is_some_and(|id| id != request.field_id)
+        {
+            return Err(ApplicationError::InputFieldMismatch {
+                product_id: product_id.clone(),
+                requested_field_id: request.field_id.clone(),
+                actual_field_id: product.field_id,
+            });
+        }
         if !matches!(product.level, ProductLevel::L2 | ProductLevel::L3) {
             return Err(ApplicationError::InputNotL2OrL3 {
                 product_id: product_id.clone(),
@@ -146,6 +157,9 @@ pub async fn record_run(
             source,
         })?;
 
+    // A worker can be interrupted between any two writes. Publish the run,
+    // findings, and their lineage as a unit, including on a retry.
+    let mut tx = pool.begin().await?;
     let mut finding_ids = Vec::with_capacity(request.findings.len());
     for (index, finding) in request.findings.iter().enumerate() {
         let finding_id = format!("{run_id}:f{index}");
@@ -179,12 +193,12 @@ pub async fn record_run(
         .bind(metrics_json)
         .bind(evidence_json)
         .bind(created_at)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
 
         // Lineage: the finding derives from the run's L2/L3 inputs.
         provenance_store::append_lineage(
-            pool,
+            &mut *tx,
             &LineageRecord {
                 artifact_id: finding_id,
                 kind: ArtifactKind::Finding,
@@ -224,9 +238,10 @@ pub async fn record_run(
     .bind(&finding_ids_json)
     .bind(&run_id)
     .bind(created_at)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
 
+    tx.commit().await?;
     Ok(ApplicationRunRecord {
         run_id,
         app_id: app_id.to_string(),

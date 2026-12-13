@@ -156,10 +156,20 @@ pub async fn register_product_with_actor(
     actor: &ActorIdentity,
     created_at: &str,
 ) -> Result<String, CatalogError> {
+    let mut tx = pool.begin().await?;
+    let id = register_in_transaction(&mut tx, draft, actor, created_at).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+pub(crate) async fn register_in_transaction(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    draft: &ProductRecordDraft,
+    actor: &ActorIdentity,
+    created_at: &str,
+) -> Result<String, CatalogError> {
     let product_id = draft.product_id();
     let parameters_hash = draft.parameters_hash();
-
-    let mut tx = pool.begin().await?;
 
     // Idempotent dedupe on identity.
     if let Some(row) = sqlx::query(
@@ -167,17 +177,16 @@ pub async fn register_product_with_actor(
     )
     .bind(&draft.kind)
     .bind(&parameters_hash)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?
     {
         let existing: String = row.get("product_id");
-        tx.commit().await?;
         return Ok(existing);
     }
 
     // Mask-first ordering: the referenced mask must already exist.
     if let Some(mask) = &draft.quality_mask {
-        if !product_exists(&mut tx, &mask.product_id).await? {
+        if !product_exists(tx, &mask.product_id).await? {
             return Err(CatalogError::MaskNotRegistered {
                 product_id: mask.product_id.clone(),
             });
@@ -186,7 +195,7 @@ pub async fn register_product_with_actor(
 
     // Unknown-input rejection: every declared input must already exist.
     for input in &draft.inputs {
-        if !product_exists(&mut tx, &input.product_id).await? {
+        if !product_exists(tx, &input.product_id).await? {
             return Err(CatalogError::InputNotFound {
                 product_id: input.product_id.clone(),
                 role: input.role.clone(),
@@ -287,23 +296,22 @@ pub async fn register_product_with_actor(
     .bind(&quality_summary_json)
     .bind(&product_id) // provenance_id: the lineage artifact id equals the product id
     .bind(created_at)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
 
     // Input edges: declared inputs plus the quality-mask edge.
     for input in &draft.inputs {
-        insert_edge(&mut tx, &product_id, &input.product_id, &input.role).await?;
+        insert_edge(tx, &product_id, &input.product_id, &input.role).await?;
     }
     if let Some(mask) = &draft.quality_mask {
-        insert_edge(&mut tx, &product_id, &mask.product_id, &mask.role).await?;
+        insert_edge(tx, &product_id, &mask.product_id, &mask.role).await?;
     }
 
     // Provenance lineage, written in the same transaction as the domain row so a
     // registered product is never left without a traceable lineage.
     let lineage = lineage_record_for_product_draft(draft, actor.clone(), created_at);
-    provenance_store::append_lineage(&mut *tx, &lineage).await?;
+    provenance_store::append_lineage(&mut **tx, &lineage).await?;
 
-    tx.commit().await?;
     Ok(product_id)
 }
 

@@ -104,12 +104,7 @@ async fn serves_png_tile_and_writes_tile_cache() -> Result<()> {
     let body = to_bytes(response.into_body(), 64 * 1024).await?;
     assert!(body.starts_with(b"\x89PNG\r\n\x1a\n"));
 
-    let tile_cache_dir = ctx
-        .data_root
-        .join("scenes")
-        .join(scene_id)
-        .join("tile_cache")
-        .join("ndvi");
+    let tile_cache_dir = ctx.data_root.join("tile_cache").join("scene");
     assert!(tile_cache_dir.exists());
     assert!(std::fs::read_dir(&tile_cache_dir)?.next().is_some());
 

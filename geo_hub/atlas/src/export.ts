@@ -1,3 +1,5 @@
+import { observationLayers } from "../../web/gis/client.mjs";
+import type { LayerKind } from "../../web/gis/observations";
 import type { Observation, Point } from "./history";
 
 function cell(value: string | number | null | undefined) {
@@ -9,11 +11,11 @@ function cell(value: string | number | null | undefined) {
 
 export function observationsCsv(
   field: string,
-  kind: string,
+  kind: LayerKind,
   rows: Observation[],
 ) {
   const header =
-    "field_id,index,acquired_at,source,source_id,scene_id,product_id,season_id,resolution_m,product_confidence,status,mean,median,p10,p90,valid_pixels,total_pixels,valid_fraction";
+    "field_id,index,unit,acquired_at,source,source_id,scene_id,product_id,season_id,resolution_m,product_confidence,status,mean,median,p10,p90,valid_pixels,total_pixels,valid_fraction";
   return (
     [
       header,
@@ -21,6 +23,7 @@ export function observationsCsv(
         [
           field,
           kind,
+          observationLayers[kind].unit,
           r.acquired_at,
           r.source,
           r.source_id,
@@ -47,7 +50,7 @@ export function observationsCsv(
 
 export function selectionGeoJSON(
   field: string,
-  kind: string,
+  kind: LayerKind,
   rows: Observation[],
   zone: Point[],
   area_ha: number,
@@ -55,7 +58,13 @@ export function selectionGeoJSON(
   return {
     type: "Feature",
     geometry: { type: "Polygon", coordinates: [[...zone, zone[0]]] },
-    properties: { field_id: field, index: kind, area_ha, observations: rows },
+    properties: {
+      field_id: field,
+      index: kind,
+      unit: observationLayers[kind].unit,
+      area_ha,
+      observations: rows,
+    },
   };
 }
 

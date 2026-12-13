@@ -726,7 +726,8 @@ pub async fn stream_product(
     Ok((headers, body).into_response())
 }
 
-pub async fn stream_product_tile(
+pub(crate) async fn stream_product_tile(
+    axum::Extension(cache): axum::Extension<std::sync::Arc<crate::tile_cache::TileCache>>,
     Path((scene_id, kind, z, x, y_segment)): Path<(String, String, u8, u32, String)>,
     State(state): State<AppState>,
 ) -> AppResult<Response> {
@@ -737,37 +738,20 @@ pub async fn stream_product_tile(
         .map_err(|_| AppError::BadRequest("invalid tile y coordinate".to_string()))?;
     assert_scene_product_spatial_integrity(&state, &scene_id).await?;
     let product_path = resolve_product_path(&state, &scene_id, &kind).await?;
-    let tile_path = tile_cache_path(&state, &scene_id, &kind, &product_path, z, x, y).await?;
-
-    if !fs::try_exists(&tile_path)
-        .await
-        .map_err(|err| AppError::Anyhow(err.into()))?
-    {
-        let source_path = product_path.clone();
-        let tile_bytes =
-            tokio::task::spawn_blocking(move || generate_tile_bytes(&source_path, z, x, y))
-                .await
-                .map_err(|err| AppError::Anyhow(err.into()))??;
-
-        if let Some(parent) = tile_path.parent() {
-            fs::create_dir_all(parent)
-                .await
-                .map_err(|err| AppError::Anyhow(err.into()))?;
-        }
-        fs::write(&tile_path, tile_bytes)
-            .await
-            .map_err(|err| AppError::Anyhow(err.into()))?;
-    }
-
-    let file = File::open(&tile_path)
-        .await
-        .map_err(|error| match error.kind() {
-            ErrorKind::NotFound => AppError::NotFound,
-            _ => AppError::Anyhow(error.into()),
-        })?;
-
-    let stream = ReaderStream::new(file);
-    let body = Body::from_stream(stream);
+    use sha2::{Digest, Sha256};
+    let fingerprint = product_cache_fingerprint(&product_path).await?;
+    let digest = Sha256::digest(format!("{scene_id}\0{kind}\0{fingerprint}"));
+    let key = PathBuf::from("scene")
+        .join(format!("{digest:x}"))
+        .join(z.to_string())
+        .join(x.to_string())
+        .join(format!("{y}.png"));
+    let bytes = cache
+        .tile(key, digest[0], move |_| {
+            generate_tile_bytes(&product_path, z, x, y)
+        })
+        .await?;
+    let body = Body::from(bytes);
 
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));

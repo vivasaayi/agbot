@@ -10,12 +10,22 @@ const fs = require('node:fs/promises');
   assert.ok(binary && state);
   const code=randomBytes(24).toString('hex');
   const playwright=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+  const cacheBudget=64*1024;
+  async function cacheBytes(dir){
+    let bytes=0;
+    for(const entry of await fs.readdir(dir,{withFileTypes:true})){
+      const path=dir+'/'+entry.name;
+      assert.ok(!entry.isSymbolicLink(),'unexpected cache link');
+      bytes+=entry.isDirectory()?await cacheBytes(path):(await fs.stat(path)).size;
+    }
+    return bytes;
+  }
   let child;
   async function start() {
     return await new Promise((resolve,reject) => {
       let logs='';
       child=spawn(binary,[],{env:{...process.env,
-        RUST_LOG:'geo_hub=info',
+        RUST_LOG:'geo_hub=info',GEO_HUB__STORAGE__TILE_CACHE_BYTES:String(cacheBudget),
         GEO_HUB__DATABASE_URL:`sqlite://${state}/hub.db?mode=rwc`,
         GEO_HUB__DATA_ROOT:`${state}/hub-data`,GEO_HUB__BIND_ADDRESS:'127.0.0.1:0',
         GEO_HUB__BOOTSTRAP__ACCESS_CODE:code,GEO_HUB__BOOTSTRAP__SEED_DEMO:'false',
@@ -104,6 +114,9 @@ const fs = require('node:fs/promises');
         console.log('workspace: field and scouting note persisted across server restart');
       }
       await context.close(); await stop();
+      const bytes=await cacheBytes(state+'/hub-data/tile_cache');
+      assert.ok(bytes>0 && bytes<=cacheBudget,`invalid retained cache size ${bytes}`);
+      console.log(`workspace: retained ${bytes} of ${cacheBudget} tile cache bytes`);
       if(round===0) await rehearseRecovery();
       console.log(`workspace: real catalog raster displayed ${round ? 'after restart' : 'before restart'}`);
     }

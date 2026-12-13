@@ -65,6 +65,18 @@ const INCREMENTAL_MIGRATIONS: &[(i64, &str)] = &[
     ) WHERE level='l2' AND status IN ('registered','published');
     "#,
     ),
+    (4,"CREATE INDEX IF NOT EXISTS idx_series_cursor ON time_series_points(entity_ref,t,metric,source_ref);"),
+    (5, include_str!("spatial_revisions.sql")),
+    (6,r#"
+        CREATE TABLE IF NOT EXISTS drone_sessions (
+            session_id TEXT PRIMARY KEY NOT NULL,
+            scene_id TEXT NOT NULL
+        );
+        INSERT OR IGNORE INTO drone_sessions(session_id,scene_id)
+        SELECT json_extract(parameters_json,'$.session_id'), scene_id FROM catalog_products
+        WHERE algorithm_id='drone.capture' AND scene_id IS NOT NULL
+        AND json_valid(parameters_json) AND json_type(parameters_json,'$.session_id')='text';
+    "#),
 ];
 
 /// The highest schema version this build knows how to reach.

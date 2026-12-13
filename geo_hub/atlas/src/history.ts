@@ -1,42 +1,11 @@
 import type { Polygon, MultiPolygon } from "geojson";
-export type Point = [number, number];
+import type { Observation } from "../../web/gis/observations";
+export type { Observation, Point, Page } from "../../web/gis/observations";
 export type Field = {
   field_id: string;
   name: string;
   crop: string | null;
   season: string | null;
-};
-export type Observation = {
-  zone?: {
-    total_pixels: number;
-    valid_pixels: number;
-    valid_fraction: number | null;
-    mean: number | null;
-    median: number | null;
-    p10: number | null;
-    p90: number | null;
-  };
-  product_id: string;
-  scene_id: string | null;
-  source: string;
-  source_id: string | null;
-  season_id: string | null;
-  acquired_at: string;
-  grid_id: string | null;
-  gsd_m_per_px: number | null;
-  confidence: number | null;
-  status: string;
-  value: number | null;
-};
-export type Page = {
-  change: { colors: number[][]; domain: number[] };
-  area_ha: number | null;
-  boundary: unknown;
-  sources: string[];
-  domain: number[];
-  colors: number[][];
-  observations: Observation[];
-  more: boolean;
 };
 function validPolygon(rings: unknown): boolean {
   return (

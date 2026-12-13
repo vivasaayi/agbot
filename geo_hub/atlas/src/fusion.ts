@@ -70,6 +70,8 @@ export function fuse(rows: Observation[]) {
       !id ||
       !row.grid_id ||
       !resolution ||
+      !Number.isFinite(resolution) ||
+      !Number.isFinite(Date.parse(row.acquired_at)) ||
       resolution <= 0 ||
       row.source === "unknown" ||
       row.status !== "valid" ||
@@ -93,11 +95,15 @@ export function fuse(rows: Observation[]) {
   }
   const priority = (s: Series) =>
     s.source === "hls" ? 0 : s.source === "landsat" ? 1 : 2;
+  // Match the service's deterministic tie breaks regardless of input order.
+  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   const [reference, ...others] = [...groups.values()].sort(
     (a, b) =>
       priority(a) - priority(b) ||
       b.days.size - a.days.size ||
-      a.id.localeCompare(b.id),
+      compare(a.id, b.id) ||
+      compare(a.grid, b.grid) ||
+      a.resolution - b.resolution,
   );
   const fits = others.map((s) => fit(reference, s));
   const byDay = new Map<string, { value: number; products: string[] }[]>();
@@ -125,10 +131,30 @@ export function fuse(rows: Observation[]) {
       products: entries.flatMap((e) => e.products),
     }));
   return {
+    version: 1 as const,
     reference: reference?.id,
     grid: reference?.grid,
     resolution: reference?.resolution,
     fits,
     daily,
   };
+}
+
+// The API fit is authoritative for its own sample. Dates from multiple pages
+// need one joint fit across the displayed products, never averaged offsets.
+export function fusionForSelection(
+  rows: Observation[],
+  server?: import("../../web/gis/observations").Fusion | null,
+) {
+  if (server?.version === 1) {
+    const ids = new Set(rows.map((row) => row.product_id));
+    if (
+      server.daily.every(
+        (day) => day.products.length && day.products.every((id) => ids.has(id)),
+      )
+    ) {
+      return { engine: "server", evidence: server };
+    }
+  }
+  return { engine: "browser", evidence: fuse(rows) };
 }

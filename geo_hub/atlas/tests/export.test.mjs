@@ -42,3 +42,20 @@ test("zone export closes the ring once and retains product evidence", () => {
   assert.deepEqual(result.properties.observations, [row]);
   assert.equal(zone.length, 3);
 });
+test("zone evidence carries units without changing index values", () => {
+  assert.match(observationsCsv("field", "lst", [row]), /"lst","K",/);
+  assert.equal(
+    selectionGeoJSON(
+      "field",
+      "ndvi",
+      [row],
+      [
+        [1, 2],
+        [2, 3],
+        [1, 3],
+      ],
+      1,
+    ).properties.unit,
+    "1",
+  );
+});

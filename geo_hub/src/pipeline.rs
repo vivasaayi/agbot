@@ -480,6 +480,44 @@ pub async fn claim_next_job(
     row.as_ref().map(job_from_row).transpose()
 }
 
+/// SQLite serializes the check and claim in one UPDATE. Only the scheduler
+/// lane may claim provider work. Local lanes can progress on other fields.
+pub async fn claim_parallel_job(
+    pool: &DbPool,
+    now: DateTime<Utc>,
+    allow_provider: bool,
+) -> Result<Option<PipelineJob>, PipelineError> {
+    let now_ts = format_ts(now);
+    let row = sqlx::query(
+        r#"
+        UPDATE pipeline_jobs
+        SET status = 'running', claimed_at = ?, started_at = ?,
+            attempts = attempts + 1, updated_at = ?
+        WHERE job_id = (
+            SELECT q.job_id FROM pipeline_jobs q
+            WHERE q.status='queued' AND q.run_after <= ?
+            AND (q.kind IN ('l3_recompute','app_run') OR
+                (? AND NOT EXISTS (SELECT 1 FROM pipeline_jobs r WHERE r.status='running'
+                    AND r.kind NOT IN ('l3_recompute','app_run'))))
+            AND NOT EXISTS (SELECT 1 FROM pipeline_jobs r WHERE r.status='running'
+                AND (r.field_id IS NULL OR q.field_id IS NULL OR r.field_id=q.field_id))
+            ORDER BY priority DESC, created_at ASC, job_id ASC
+            LIMIT 1
+        )
+        RETURNING *
+        "#,
+    )
+    .bind(&now_ts)
+    .bind(&now_ts)
+    .bind(&now_ts)
+    .bind(&now_ts)
+    .bind(allow_provider)
+    .fetch_optional(pool)
+    .await?;
+
+    row.as_ref().map(job_from_row).transpose()
+}
+
 /// Mark a running job as succeeded.
 pub async fn complete_job(
     pool: &DbPool,

@@ -120,6 +120,14 @@ async function main() {
     assert.deepEqual([...pin.keys()], ['point']);
     const coords = pin.get('point').split(',').map(Number);
     assert.ok(Math.abs(coords[0] - 42.03) < 0.01 && Math.abs(coords[1] + 93.68) < 0.01);
+    const forecast=page.locator('#fd-weather-load');
+    await forecast.waitFor({timeout:3000});
+    if(process.env.AGBOT_LIVE_WEATHER==='1'){
+      await forecast.click();
+      await page.locator('#fd-weather-result li').first().waitFor({timeout:18000});
+      assert.equal(await page.locator('#fd-weather-result li').count(),24);
+      assert.match(await page.locator('#fd-weather-result li').first().innerText(),/°C.*mm.*m.s/);
+    }
     const popup = page.waitForEvent('popup');
     await link.click();
     const explorer = await popup;
