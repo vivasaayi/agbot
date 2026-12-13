@@ -41,16 +41,13 @@ pub(crate) struct Search {
     after: Option<String>,
     limit: Option<i64>,
     layer: Option<String>,
+    field_id: Option<String>,
 }
 
-async fn intersect(
-    pool: &PgPool,
+async fn reader<'a>(
+    pool: &'a PgPool,
     org: &str,
-    products: bool,
-    bounds: [f64; 4],
-    after: Option<&str>,
-    limit: i64,
-) -> Result<(Option<String>, Vec<String>), sqlx::Error> {
+) -> Result<sqlx::Transaction<'a, sqlx::Postgres>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     // The version and IDs must come from one snapshot during concurrent refreshes.
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -66,6 +63,50 @@ async fn intersect(
         .bind(org)
         .execute(&mut *tx)
         .await?;
+    Ok(tx)
+}
+
+// This namespace is published directly in PostGIS. Projection generation
+// checks apply only to the snapshot-backed fields and products below.
+async fn rasters(
+    pool: &PgPool,
+    org: &str,
+    field: &str,
+    bounds: [f64; 4],
+    after: Option<&str>,
+    limit: i64,
+) -> Result<Response, sqlx::Error> {
+    let mut tx = reader(pool, org).await?;
+    let [w, s, e, n] = bounds;
+    let mut items=sqlx::query_scalar::<_,sqlx::types::Json<serde_json::Value>>(
+        "SELECT json_build_object('product_id',product_id,'kind','ndvi','acquired_at',acquired_at,
+            'raster_mean',mean,'valid_fraction',valid_fraction,'footprint',ST_AsGeoJSON(footprint)::json)
+         FROM raster.assets WHERE org_id=$1 AND field_id=$2 AND state='ready'
+           AND ST_Intersects(footprint,ST_MakeEnvelope($3,$4,$5,$6,4326))
+           AND ($7::text IS NULL OR product_id>$7) ORDER BY product_id LIMIT $8")
+        .bind(org).bind(field).bind(w).bind(s).bind(e).bind(n).bind(after).bind(limit+1)
+        .fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    let more = items.len() > limit as usize;
+    items.truncate(limit as usize);
+    let ids: Vec<_> = items.iter().map(|item| &item.0["product_id"]).collect();
+    let next = ids.last().filter(|_| more);
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(serde_json::json!({"ids":ids,"items":items,"next_after":next})),
+    )
+        .into_response())
+}
+
+async fn intersect(
+    pool: &PgPool,
+    org: &str,
+    products: bool,
+    bounds: [f64; 4],
+    after: Option<&str>,
+    limit: i64,
+) -> Result<(Option<String>, Vec<String>), sqlx::Error> {
+    let mut tx = reader(pool, org).await?;
     let (table, id, geom) = if products {
         ("products", "product_id", "footprint")
     } else {
@@ -113,11 +154,11 @@ pub(crate) async fn search(
         return Err(invalid());
     }
     let products = match q.layer.as_deref().unwrap_or("fields") {
-        "fields" => false,
+        "fields" | "rasters" => false,
         "products" => true,
         _ => {
             return Err(AppError::BadRequest(
-                "layer must be fields or products".into(),
+                "layer must be fields, products or rasters".into(),
             ))
         }
     };
@@ -136,6 +177,25 @@ pub(crate) async fn search(
         return Ok(unavailable());
     };
     let org = &identity.org_id;
+    if q.layer.as_deref() == Some("rasters") {
+        let field = q
+            .field_id
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| AppError::BadRequest("field_id required for rasters".into()))?;
+        sqlx::query("SELECT 1 FROM fields WHERE field_id=? AND owner=?")
+            .bind(field)
+            .bind(org)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(anyhow::Error::from)?
+            .ok_or(AppError::NotFound)?;
+        return Ok(
+            rasters(&pool, org, field, bounds, q.after.as_deref(), limit)
+                .await
+                .unwrap_or_else(|_| unavailable()),
+        );
+    }
     let Ok((revision, mut ids)) =
         intersect(&pool, org, products, bounds, q.after.as_deref(), limit + 1).await
     else {

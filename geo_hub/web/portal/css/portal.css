@@ -354,3 +354,35 @@ select:focus {
 .ts-legend-merged { color: var(--green-dark); }
 .ts-activity line { stroke: var(--muted); }
 .ts-activity-glyph { text-anchor: middle; font-size: 11px; fill: var(--muted); }
+
+.field-signal {
+  border-left: 4px solid var(--green);
+  border-radius: 6px;
+  background: var(--green-soft);
+  padding: .85rem;
+}
+.field-signal p, #fd-alerts p { margin: .45rem 0; }
+.signal-values, #fd-season table { font-variant-numeric: tabular-nums; }
+.signal-values { font-size: .9rem; }
+#fd-alerts { list-style: none; padding: 0; overflow-wrap: anywhere; }
+#fd-alerts li { padding: .55rem 0; border-top: 1px solid var(--border); }
+#fd-season label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem;
+  align-items: center;
+  justify-content: space-between;
+}
+#fd-season input { width: 12rem; max-width: 100%; min-height: 44px; }
+#fd-season table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+#fd-season th, #fd-season td {
+  padding: .4rem .1rem;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+}
+#fd-season th:first-child { text-align: left; white-space: nowrap; }
+#fd-season tbody th { font-weight: 500; }
+#fd-season thead { color: var(--green-dark); background: var(--green-soft); }
+.home-view label[hidden] { display: none; }
+#home-filter { margin: .25rem 0 .75rem; }
+.field-name, .field-crop { overflow-wrap: anywhere; }

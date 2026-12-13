@@ -23,6 +23,36 @@ Product confidence applies to the raster as a whole. The chart preserves
 individual observations and does not estimate missing values or calibrate
 different sensors to a common spatial footprint.
 
+## Play acquisitions and manage overlays
+
+**Play dates** advances over the currently loaded, filtered acquisitions in
+chronological order. Starting on the last acquisition replays from the first.
+The interval is the minimum display time after map tiles settle. It does not
+represent the elapsed time between observations. Playback stops at the end,
+on a map error, when you select a date manually or when the tab is hidden.
+Use **Pause** to stop on a particular acquisition.
+
+With **Swipe maps** or **Change map** selected, playback keeps the
+reference fixed, skips that acquisition and waits for both maps when
+applicable. Comparing a fixed reference requires two other acquisitions to
+play. Changing opacity affects imagery on both sides. At zero opacity,
+playback is disabled.
+
+**Field outline** toggles the boundary while preserving point selection
+inside the field. **Active zones** draws all saved, unarchived zones in blue
+on both maps. The current drawing remains independently visible. Select
+zones by name in the existing picker. The deck.gl overlay loads on demand.
+
+## Inspect a local LiDAR scan
+
+Choose **Inspect LiDAR** to preview a local `point_cloud.pcd` produced by
+`lidar_mapper`. The preview accepts PCD v0.7 ASCII with a single row of XYZ
+float triples, up to 8 MiB and 200,000 points. Three.js loads when opening
+a supported file. Drag to orbit and zoom with the wheel or a pinch. The
+preview uses sensor-local coordinates in metres. Planar scans remain flat.
+There is no georeferencing, height reconstruction, field attachment or file
+upload. Closing the preview releases the scan and rendering resources.
+
 ## Compare acquisitions
 
 Set a reference, then select another record. **Swipe maps** puts the reference
@@ -198,12 +228,27 @@ the pin, synchronized panning, signed change, a known offset, zone recovery
 and an empty layer on desktop and mobile. Set `AGBOT_ATLAS_PREVIEW`
 to a local file prefix to capture the inspector at both widths.
 
+For an isolated browser test of playback, comparison overlays, local scan
+preview and mobile layout, install the [sensor test dependencies](../../docs/ops/sensor-validation.md)
+and Chromium for Playwright. From the repository root, run
+
+```sh
+cargo build --locked -p geo_hub --bin geo_hub
+bash scripts/test atlas
+python3 -B geo_hub/atlas/tests/browser.py
+```
+
+The test uses the disposable sensor fixture, temporary loopback server and
+a short-lived local session. Set `PLAYWRIGHT_MODULE` to the Playwright package
+path if it is installed outside this project.
+
 ## Migration boundaries
 
 Keep `/workspace` for annotations, recommendations and existing advisor
 tools, `/browse` for STAC discovery and the native viewer for installed users
-until those workflows pass equivalent acceptance. The first workspace
-release uses SQLite and local files. A hosted PostGIS and object-storage
-migration requires independent migration, isolation, load and restore tests.
+until those workflows pass equivalent acceptance. The inspector uses the appliance's authenticated tile and observation routes.
+[Hosted NDVI rasters](../../docs/ops/raster-authority.md) become available after
+a verified edge import. The [screening rules](../../docs/ops/gis-runtime.md)
+describe sampling support, period selection and source separation.
 Physical sensor calibration still requires ground control and instrument evidence. Drone and 3D rendering depend on calibrated,
 georeferenced data and remain separate from the flight simulator.

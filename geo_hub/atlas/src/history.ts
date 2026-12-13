@@ -1,5 +1,5 @@
 import type { Polygon, MultiPolygon } from "geojson";
-import type { Observation } from "../../web/gis/observations";
+import type { Observation, Point } from "../../web/gis/observations";
 export type { Observation, Point, Page } from "../../web/gis/observations";
 export type Field = {
   field_id: string;
@@ -113,4 +113,25 @@ export async function request<T>(
   if (!res.ok)
     throw Error("Could not load field data (HTTP " + res.status + ").");
   return res.json();
+}
+
+export function playbackFrames(rows: Observation[], reference?: string) {
+  return rows.map((r) => r.product_id).filter((id) => id !== reference);
+}
+
+export type Saved = {
+  zone_id: string;
+  name: string;
+  ring: Point[];
+  version: number;
+  archived: boolean;
+};
+
+export function activeZones(zones: Saved[]) {
+  return zones.filter(
+    (z) =>
+      !z.archived &&
+      z.ring.length <= 65 &&
+      geometry({ type: "Polygon", coordinates: [z.ring] }),
+  );
 }

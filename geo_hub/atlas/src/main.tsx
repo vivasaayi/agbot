@@ -7,11 +7,15 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useState, useMemo, useRef } from "react";
 import { ZoneExports, ZoneSummary, coverage } from "./Zone";
 import { SavedZones } from "./SavedZones";
+import { CloudInspector } from "./CloudInspector";
 import { FieldMap } from "./FieldMap";
 import {
   request,
   position,
   timeline,
+  activeZones,
+  playbackFrames,
+  type Saved,
   type Field,
   type Observation,
   type Point,
@@ -140,6 +144,9 @@ function Workspace({ field }: { field: Field }) {
   const swipe = pairing && mode === "swipe";
   const scale = heat ? page?.change : page;
   const active = showA && a && !heat && !swipe ? a : current;
+  const signal = page?.screening?.find(
+    (s) => s.source_id === active?.source_id && s.grid_id === active?.grid_id,
+  )?.signal;
   const analysis = useMemo(
     () => (inspecting ? fusionForSelection(rows, page?.fusion) : undefined),
     [rows, inspecting, page?.fusion],
@@ -155,7 +162,47 @@ function Workspace({ field }: { field: Field }) {
           source: "fused",
         }))
       : undefined;
+  const [saved, setSaved] = useState<Saved[]>([]);
+  const [showZones, setShowZones] = useState(false);
+  const [boundaryVisible, setBoundaryVisible] = useState(true);
+  const zones = useMemo(() => activeZones(saved), [saved]);
+  const [frame, setFrame] = useState<"loading" | "ready" | "failed">("loading");
+  const [playing, play] = useState(false);
+  const [interval, speed] = useState(1200);
+  const frames = useMemo(
+    () => playbackFrames(rows, mode === "single" ? undefined : a?.product_id),
+    [rows, mode, a],
+  );
+  const frameIndex = frames.indexOf(current?.product_id ?? "");
+  const canPlay =
+    frames.length >= 2 &&
+    !busy &&
+    !error &&
+    !draft &&
+    frame !== "failed" &&
+    opacity > 0;
+  useEffect(() => {
+    const pause = () => {
+      if (document.hidden) play(false);
+    };
+    document.addEventListener("visibilitychange", pause);
+    return () => document.removeEventListener("visibilitychange", pause);
+  }, []);
+  useEffect(() => {
+    if (!playing) return;
+    if (!canPlay || frameIndex < 0 || frameIndex === frames.length - 1) {
+      play(false);
+      return;
+    }
+    if (frame !== "ready") return;
+    const timer = window.setTimeout(
+      () => select(frames[frameIndex + 1]),
+      interval,
+    );
+    return () => window.clearTimeout(timer);
+  }, [playing, canPlay, frames, frameIndex, frame, interval]);
   function choose(id: string) {
+    play(false);
     select(id);
     toggle(false);
   }
@@ -196,6 +243,26 @@ function Workspace({ field }: { field: Field }) {
           value={opacity}
           onChange={(e) => fade(+e.target.value)}
         />
+        <div className="overlays">
+          <label>
+            <input
+              type="checkbox"
+              checked={boundaryVisible}
+              onChange={(e) => setBoundaryVisible(e.target.checked)}
+            />{" "}
+            Field outline
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              disabled={!zones.length}
+              checked={showZones && !!zones.length}
+              onChange={(e) => setShowZones(e.target.checked)}
+            />{" "}
+            Active zones ({zones.length})
+          </label>
+          <CloudInspector onOpen={() => play(false)} />
+        </div>
         <h2>Filter history</h2>
         <label>
           Sensor
@@ -268,6 +335,9 @@ function Workspace({ field }: { field: Field }) {
         <div className="stage">
           <FieldMap
             boundary={boundary}
+            showBoundary={boundaryVisible}
+            zones={showZones ? zones : undefined}
+            onFrame={setFrame}
             product={active?.product_id}
             swipe={swipe ? a.product_id : undefined}
             change={
@@ -328,6 +398,7 @@ function Workspace({ field }: { field: Field }) {
         <div className="timeline">
           <SavedZones
             fieldId={field.field_id}
+            onZones={setSaved}
             zone={zone}
             draft={draft}
             setDraft={setDraft}
@@ -371,7 +442,33 @@ function Workspace({ field }: { field: Field }) {
           {rows.length > 1 && current && (
             <div className="line comparisons">
               <button
+                disabled={!playing && !canPlay}
+                aria-pressed={playing}
                 onClick={() => {
+                  if (playing) {
+                    play(false);
+                    return;
+                  }
+                  toggle(false);
+                  if (frameIndex < 0 || frameIndex === frames.length - 1)
+                    select(frames[0]);
+                  play(true);
+                }}
+              >
+                {playing ? "Pause" : "Play dates"}
+              </button>
+              <select
+                aria-label="Time per acquisition"
+                value={interval}
+                onChange={(e) => speed(Number(e.target.value))}
+              >
+                <option value={600}>0.6 s</option>
+                <option value={1200}>1.2 s</option>
+                <option value={2500}>2.5 s</option>
+              </select>
+              <button
+                onClick={() => {
+                  play(false);
                   view("single");
                   mark(current.product_id);
                   toggle(false);
@@ -382,6 +479,7 @@ function Workspace({ field }: { field: Field }) {
               {a && (
                 <button
                   onClick={() => {
+                    play(false);
                     view("single");
                     toggle(!showA);
                   }}
@@ -396,6 +494,7 @@ function Workspace({ field }: { field: Field }) {
                   <button
                     aria-pressed={swipe}
                     onClick={() => {
+                      play(false);
                       toggle(false);
                       view(swipe ? "single" : "swipe");
                     }}
@@ -405,6 +504,7 @@ function Workspace({ field }: { field: Field }) {
                   <button
                     aria-pressed={heat}
                     onClick={() => {
+                      play(false);
                       toggle(false);
                       view(heat ? "single" : "change");
                     }}
@@ -413,6 +513,7 @@ function Workspace({ field }: { field: Field }) {
                   </button>
                   <button
                     onClick={() => {
+                      play(false);
                       view("single");
                       toggle(false);
                       mark("");
@@ -544,6 +645,34 @@ function Workspace({ field }: { field: Field }) {
                 </details>
                 {inspecting && page && !busy && !error && (
                   <>
+                    {signal && (
+                      <div className="fusion">
+                        <strong>
+                          {zone ? "Zone" : "Pixel"} NDVI · {signal.status}
+                        </strong>
+                        <p>
+                          Latest in range ·{" "}
+                          {signal.latest_day ?? "No valid date"} ·{" "}
+                          {family[active.source]}
+                        </p>
+                        {signal.delta != null && signal.threshold != null && (
+                          <p>
+                            Change from baseline {signal.delta.toFixed(3)} ·
+                            threshold ±{signal.threshold.toFixed(3)}
+                          </p>
+                        )}
+                        <p>
+                          Sampling support is {signal.confidence} across{" "}
+                          {signal.days} observed days.
+                        </p>
+                        {signal.status === "decline" && (
+                          <p>
+                            Compare recent imagery and scout this area. NDVI
+                            cannot identify the cause.
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {result &&
                       new Set(rows.map((r) => r.source_id)).size > 1 && (
                         <div className="fusion">

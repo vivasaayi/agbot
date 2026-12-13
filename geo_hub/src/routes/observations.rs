@@ -267,14 +267,51 @@ async fn query(
         .filter(|_| more)
         .map(|r| serde_json::json!([r.acquired_at, r.product_id]).to_string());
     let fusion = fusion::estimate(&observations);
+    // Never treat one page of a longer series as the entire baseline.
+    let screening = if kind == "ndvi" && !more && cursor.is_none() && q.offset == 0 {
+        screens(&observations)
+    } else {
+        Vec::new()
+    };
     let change = crate::change_tile::change_scale(kind);
     Ok((
         [(header::CACHE_CONTROL, "private, no-store")],
         Json(serde_json::json!({
-            "next_cursor":next_cursor,"point":point.map(|(lat,lon)|[lon,lat]),"fusion":fusion,"area_ha":area_ha,"field_id":field,"kind":kind,"boundary":boundary,"observations":observations,
+            "screening":screening,"next_cursor":next_cursor,"point":point.map(|(lat,lon)|[lon,lat]),"fusion":fusion,"area_ha":area_ha,"field_id":field,"kind":kind,"boundary":boundary,"observations":observations,
             "change":{"domain":change.domain,"colors":change.stops},"sources":sources,"more":more,"domain":scale.domain,"colors":scale.stops
         })),
     ))
+}
+
+fn screens(rows: &[Observation]) -> Vec<serde_json::Value> {
+    let mut groups = std::collections::BTreeMap::new();
+    let today = chrono::Utc::now().date_naive();
+    for row in rows {
+        let (Some(id), Some(grid), Some(value)) =
+            (row.source_id.as_deref(), row.grid_id.as_deref(), row.value)
+        else {
+            continue;
+        };
+        if row.status != "valid"
+            || row.source == "unknown"
+            || row
+                .zone
+                .as_ref()
+                .is_some_and(|z| z.valid_fraction.unwrap_or_default() < 0.8)
+        {
+            continue;
+        }
+        let Ok(t) = chrono::DateTime::parse_from_rfc3339(&row.acquired_at) else {
+            continue;
+        };
+        groups
+            .entry((id, grid))
+            .or_insert_with(Vec::new)
+            .push((t.with_timezone(&chrono::Utc).date_naive(), value));
+    }
+    groups.into_iter().map(|((source_id,grid_id),samples)|serde_json::json!({
+        "source_id":source_id,"grid_id":grid_id,"signal":crate::ndvi_screen::assess(samples,today)
+    })).collect()
 }
 
 fn supported(kind: &str) -> bool {

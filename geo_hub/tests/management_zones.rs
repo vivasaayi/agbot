@@ -596,10 +596,70 @@ async fn projected_ids_require_current_ownership() -> Result<()> {
         ..Default::default()
     };
     config.ensure_data_dirs()?;
+    if phase == "authority" {
+        config.data_root = root.join("data");
+    }
     config.storage.postgis_url_file = Some(root.join("reader"));
     config.security.require_session = true;
     let pool = db::connect_pool(&config).await?;
     let app = open(&config).await?;
+    if phase == "authority" {
+        let path = "/api/spatial/search?bbox=0,0,1,1&layer=rasters&field_id=field-1";
+        call(&app, "GET", path, "", Value::Null, 401).await?;
+        call(&app, "GET", path, "west", Value::Null, 404).await?;
+        let page = call(&app, "GET", path, "east", Value::Null, 200).await?;
+        assert_eq!(page["ids"], json!(["scene"]));
+        assert_eq!(page["items"][0]["valid_fraction"], json!(0.75));
+        assert!(page["items"][0].get("object_key").is_none());
+        let empty = call(
+            &app,
+            "GET",
+            &format!("{path}&after=scene"),
+            "east",
+            Value::Null,
+            200,
+        )
+        .await?;
+        assert_eq!(empty["ids"], json!([]));
+        let pin = "/api/portal/fields/field-1/observations?latitude=0.75&longitude=0.25";
+        let history = call(&app, "GET", pin, "east", Value::Null, 200).await?;
+        assert_eq!(history["observations"][0]["product_id"], "scene");
+        assert_eq!(history["screening"][0]["source_id"], "hls-v2");
+        assert_eq!(history["screening"][0]["signal"]["status"], "insufficient");
+        assert_eq!(history["screening"][0]["signal"]["days"], 1);
+        assert_eq!(history["observations"][0]["source"], "hls");
+        assert!((history["observations"][0]["value"].as_f64().unwrap() - 0.1).abs() < 1e-6);
+        call(&app, "GET", pin, "west", Value::Null, 404).await?;
+        let series = call(
+            &app,
+            "GET",
+            "/api/fields/field-1/timeseries/summary?metric=sat.ndvi.mean",
+            "east",
+            Value::Null,
+            200,
+        )
+        .await?;
+        assert_eq!(series["observation_count"], 1);
+        call(
+            &app,
+            "GET",
+            "/api/catalog/products/scene/tiles/8/128/127.png",
+            "east",
+            Value::Null,
+            200,
+        )
+        .await?;
+        call(
+            &app,
+            "GET",
+            "/api/catalog/products/scene/tiles/8/128/127.png",
+            "west",
+            Value::Null,
+            404,
+        )
+        .await?;
+        return Ok(());
+    }
     let moved = "/api/spatial/search?bbox=4,4,5,5&layer=fields";
     let published = "/api/spatial/search?bbox=4,4,5,5&layer=products";
     if phase == "refresh" {

@@ -7,6 +7,36 @@ adds the version 4 entity/time/metric/source index, version 5 spatial revision t
 free space. Run [the PostGIS import and ownership checks](postgis.md) on a
 standalone backup. No production image promotion is part of this change.
 
+## Release paths
+
+- For new hosted NDVI products use the [PostGIS publication and worker guide](raster-authority.md). For existing fields and products use the [snapshot projection](postgis.md). These paths have separate schemas and ownership rules.
+- Verify the [appliance backup](gis-recovery.md) and [hosted raster archive](raster-recovery.md) before migrating. Both commands rehearse a restore. Complete the staging checks on the intended VPS before promotion.
+- The [Atlas inspector](../../geo_hub/atlas/README.md) supports playback, comparison, zone overlays and local scan inspection. The farmer portal supports a selectable 12-month UTC window with prior-year comparison, CSV download, scoped alerts and a scouting activity draft. Missing months remain gaps. Select all history for earlier years.
+
+## Vegetation screening
+
+Geo Hub screens the latest eligible NDVI against the preceding 60 days for
+the same selection. It excludes future UTC dates, nonfinite values and values
+outside [-1, 1], then takes one median per observed day. A sample older than
+21 days is stale. Fewer than three prior days gives insufficient evidence.
+Otherwise, the baseline is the median of prior daily values. Flag a decline
+or increase only beyond the larger of 0.10 NDVI and three times the median
+absolute deviation scaled by 1.4826. These are initial scouting thresholds.
+They have no field calibration or causal interpretation.
+
+Sampling support counts distinct days including the latest. Four to five is
+limited, six to nine is moderate and ten or more is high. This describes
+sample density only. A change can reflect weather, crop stage, harvest or
+imagery quality. Inspect the imagery and record field observations.
+
+The field summary screens `sat.ndvi.mean` when there is a single series or
+all source alignment fits are available. Use a source filter when sensors
+cannot be aligned. Pixel and zone screens require a complete result within
+one page. They group known source IDs and native grids separately. Zone means
+require 80% valid coverage. Narrow the date range or source for longer histories.
+Selecting an older playback frame does not move the screening window end.
+Trend charts and exports continue across pages.
+
 ## Data access
 
 - The catalog XYZ renderer reads native TIFF chunks containing requested pixel centers. An RGB layer with no explicit stretch scans chunks once to determine the scene-wide range and caches it by product ID. Explicit stretch avoids that scan. Four renders can run at once per process. Writes publish by same-directory rename. A stripe lock coalesces duplicate misses. Use tiled TIFFs with modest chunk sizes because a single-strip file can still require decoding a whole band. Keep product IDs immutable and invalidate the cache if replacing files in place. See the shared cache limits below.
@@ -90,7 +120,10 @@ cargo check --locked
 cargo test --locked -p geo_hub --lib --tests --no-fail-fast
 bash scripts/test ui
 bash scripts/test atlas
+bash scripts/test recovery
 bash scripts/test postgis
+# After installing the dependencies in raster-authority.md
+bash scripts/test raster
 python3 -B scripts/test-spatial-api.py
 cargo build --locked -p geo_hub --bin geo_hub
 python3 -B scripts/test-gis-services.py --worker-recovery

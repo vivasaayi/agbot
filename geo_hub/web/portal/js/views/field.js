@@ -22,6 +22,7 @@ import {
   updateRecommendationStatus,
 } from "../api.js";
 import { atlasLink, explorerPin, layerLabel } from "/workspace/gis/client.mjs";
+import { setupMonitoring, setupSeason } from "./monitoring.js";
 import { renderTimeseriesChart } from "../chart.js";
 
 const LEAFLET_JS = "/workspace/vendor/leaflet/leaflet.js";
@@ -248,6 +249,9 @@ export function renderField(container, fieldId) {
     <section class="detail-card" aria-live="polite">
       <h3>Satellite monitoring</h3>
       <p id="fd-monitoring">Checking monitoring status…</p>
+      <div id="fd-screening" class="field-signal"></div>
+      <h4>Recent field alerts</h4>
+      <ul id="fd-alerts" class="plain-list"></ul>
       <button type="button" id="fd-refresh" class="small-button secondary">Refresh status</button>
     </section>
 
@@ -282,6 +286,20 @@ export function renderField(container, fieldId) {
       <h3>NDVI trend</h3>
       <button id="fd-all-history" type="button">Show all history</button>
       <div id="fd-chart" class="chart-holder"><p class="muted">Loading history…</p></div>
+    </section>
+
+    <section id="fd-season" class="detail-card" hidden>
+      <h3>Season report</h3>
+      <label>First month <input id="fd-season-start" type="month" required></label>
+      <label>Data source <select id="fd-season-source"></select></label>
+      <p class="muted small-note season-history">Choose Show all history above to review earlier seasons.</p>
+      <p role="status"></p>
+      <table aria-label="Monthly field NDVI compared with the previous year">
+        <thead><tr><th scope="col">Month</th><th scope="col">Days</th><th scope="col">NDVI</th><th scope="col">Prior year</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="muted small-note">Each observed UTC day counts equally. Gaps mean no usable readings. * The current month is incomplete. Compare with care when sampling or crop stages differ.</p>
+      <button id="fd-season-csv" type="button" class="primary-button" disabled>Download season CSV</button>
     </section>
 
     <section class="detail-card">
@@ -321,6 +339,9 @@ export function renderField(container, fieldId) {
     activities: [],
     allHistory: false,
     chartHolder: section.querySelector("#fd-chart"),
+    refreshMonitoring: setupMonitoring(section, fieldId),
+    displaySeason: setupSeason(section, fieldId),
+    historyRequest: 0,
   };
 
   section.querySelector("#fd-atlas").href = atlasLink(fieldId);
@@ -345,6 +366,7 @@ async function loadOverviewAndSections(section, state) {
   // initializations on one container otherwise throw and leave a broken map.
   if (state.overviewLoading) return;
   state.overviewLoading = true;
+  state.refreshMonitoring();
   const refresh = section.querySelector("#fd-refresh");
   refresh.disabled = true;
   section.querySelector("#fd-pin").hidden = true;
@@ -544,12 +566,18 @@ async function setupMap(section, state, overview) {
 
 async function loadTimeseries(section, state) {
   const holder = state.chartHolder;
+  const request = ++state.historyRequest;
+  const start = state.allHistory ? undefined : defaultRangeStart();
+  state.series = null;
+  state.displaySeason(null);
+  holder.textContent = "Loading history…";
   try {
-    state.series = await fieldTimeseries(state.fieldId, {
-      metric: TIMESERIES_METRIC,
-      ...(state.allHistory ? {} : { start: defaultRangeStart() }),
-    });
+    const series = await fieldTimeseries(state.fieldId, { metric: TIMESERIES_METRIC, start });
+    if (request !== state.historyRequest) return;
+    state.series = series;
+    state.displaySeason(series, start);
   } catch (error) {
+    if (request !== state.historyRequest) return;
     holder.innerHTML = "";
     if (error.status === 404) {
       // Field unknown to the open API: same message as an empty history.

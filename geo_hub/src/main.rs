@@ -15,11 +15,12 @@ fn init_logging(config: &HubConfig) {
     }
 }
 
-const USAGE: &str = "usage: geo_hub [migrate | seed-demo | catalog register <dir> [--farm-id <id>] | sen2cor run <input.SAFE> [output_dir] | backup <dest.db> | restore <src.db>]";
+const USAGE: &str = "usage: geo_hub [migrate | seed-demo | catalog zonal <raster.tif> <source> < boundary.json | catalog register <dir> [--farm-id <id>] | sen2cor run <input.SAFE> [output_dir] | backup <dest.db> | restore <src.db>]";
 
 #[derive(Clone, Copy)]
 enum Command<'a> {
     Serve,
+    Zonal(&'a str, &'a str),
     Migrate,
     SeedDemo,
     Backup(&'a str),
@@ -31,6 +32,7 @@ enum Command<'a> {
 fn parse_command<'a>(args: &[&'a str]) -> anyhow::Result<Command<'a>> {
     Ok(match args {
         [] => Command::Serve,
+        ["catalog", "zonal", path, source] => Command::Zonal(path, source),
         ["migrate"] => Command::Migrate,
         ["seed-demo"] => Command::SeedDemo,
         ["backup", dest] => Command::Backup(dest),
@@ -58,6 +60,24 @@ async fn main() -> anyhow::Result<()> {
     }
     let command = parse_command(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
 
+    if let Command::Zonal(path, source) = command {
+        let boundary = std::io::read_to_string(std::io::stdin())?;
+        let stats = geo_hub::field_timeseries::field_raster_stats(path, "input", Some(&boundary))?;
+        let metrics: std::collections::BTreeMap<_, _> = stats
+            .into_iter()
+            .map(|(stat, value)| {
+                (
+                    shared::timeseries_naming::satellite_metric("ndvi", stat),
+                    value,
+                )
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::json!({"metrics":metrics,"source":geo_hub::field_timeseries::source_family(Some(source))})
+        );
+        return Ok(());
+    }
     // Load configuration (from GEO_HUB_* env vars or geo_hub.{toml}) before
     // logging so the log format can be configured.
     let config = HubConfig::load().context("failed to load hub config")?;
@@ -165,7 +185,7 @@ async fn main() -> anyhow::Result<()> {
             );
             Ok(())
         }
-        Command::Migrate | Command::Restore(_) | Command::Backup(_) => {
+        Command::Zonal(_, _) | Command::Migrate | Command::Restore(_) | Command::Backup(_) => {
             unreachable!("handled before bootstrap")
         }
     }

@@ -39,6 +39,7 @@ export const endpoints = {
   // Bearer token is harmless there. Field record carries the boundary
   // polygon the overview response omits.
   fieldRecord: "/api/portal/fields/:field_id",
+  fieldTimeseriesSummary: "/api/fields/:field_id/timeseries/summary",
   fieldTimeseries: "/api/fields/:field_id/timeseries",
   catalogTile: "/api/catalog/products/:product_id/tiles/:z/:x/:y.png",
   sceneProduct: "/api/scenes/:scene_id/products/:kind",
@@ -246,6 +247,11 @@ export function deleteActivity(activityId) {
 /** Full field record (includes the boundary polygon) from the open API. */
 export function fieldRecord(fieldId) {
   return request("GET", buildPath(endpoints.fieldRecord, { field_id: fieldId }), {});
+}
+
+export function fieldTimeseriesSummary(fieldId) {
+  const path = buildPath(endpoints.fieldTimeseriesSummary, { field_id: fieldId });
+  return request("GET", path + "?metric=sat.ndvi.mean", {});
 }
 
 /**

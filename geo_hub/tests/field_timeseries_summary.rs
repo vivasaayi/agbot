@@ -340,3 +340,34 @@ async fn summary_missing_metric_is_bad_request() -> Result<()> {
     assert_eq!(status, StatusCode::BAD_REQUEST, "blank metric refused");
     Ok(())
 }
+
+#[tokio::test]
+async fn screening_reports_decline_and_independent_days() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (app, pool) = ctx(&tmp).await?;
+    for i in 0..6 {
+        let t = (chrono::Utc::now() - chrono::Duration::days(i * 5))
+            .format("%Y-%m-%dT00:00:00Z")
+            .to_string();
+        seed(
+            &pool,
+            METRIC,
+            &t,
+            if i == 0 { 0.2 } else { 0.65 },
+            "landsat",
+            &format!("p-{i}"),
+        )
+        .await?;
+    }
+    let body = get_json(
+        &app,
+        &format!("/api/fields/{FIELD}/timeseries/summary?metric={METRIC}"),
+    )
+    .await?;
+    let screen = &body["screening"];
+    assert_eq!(screen["status"], "decline");
+    assert_eq!(screen["days"], 6);
+    assert_eq!(screen["confidence"], "moderate");
+    assert_close(&screen["delta"], -0.45, "decline");
+    Ok(())
+}

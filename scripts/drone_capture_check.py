@@ -135,6 +135,13 @@ def check_recovery(root):
     """Run offline after Hub shutdown, with the operator's originals gone."""
     from gis_recovery import recover, snapshot
 
+    # The test server was forcibly terminated. Finish SQLite recovery on
+    # this disposable database before invoking the offline backup utility.
+    with closing(
+        sqlite3.connect((root / "hub.db").as_uri() + "?mode=rw", uri=True)
+    ) as db:
+        if db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+            raise RuntimeError("disposable database still has an active writer")
     bundle = root / "drone-snapshot"
     digest = snapshot(root / "hub.db", [root / "data"], bundle)
     restored = root / "restored"

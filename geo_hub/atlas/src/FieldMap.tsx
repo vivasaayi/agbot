@@ -5,7 +5,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { geometry, portalToken, type Point } from "./history";
+import { geometry, portalToken, type Point, type Saved } from "./history";
 
 type Props = {
   boundary: unknown;
@@ -14,6 +14,9 @@ type Props = {
   change?: string;
   follow?: maplibregl.Map;
   opacity: number;
+  showBoundary: boolean;
+  zones?: Saved[];
+  onFrame: (state: "loading" | "failed" | "ready") => void;
   point?: Point;
   outline?: Point[];
   onPick: (point: Point) => void;
@@ -27,14 +30,32 @@ export function FieldMap({
   point,
   outline,
   opacity,
+  showBoundary,
+  zones,
+  onFrame,
   onPick,
 }: Props) {
+  const [overlayError, setOverlayError] = useState(false);
+  const [referenceFrame, setReferenceFrame] = useState<
+    "loading" | "failed" | "ready"
+  >("loading");
   const [split, move] = useState(50);
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map>();
   const [problem, setProblem] = useState("");
   const boundsRef = useRef<[number, number, number, number]>(undefined);
   const [painted, setPainted] = useState<string>();
+  useEffect(() => {
+    onFrame(
+      problem
+        ? "failed"
+        : !product || painted !== (change ?? product)
+          ? "loading"
+          : swipe
+            ? referenceFrame
+            : "ready",
+    );
+  }, [problem, product, painted, change, swipe, referenceFrame, onFrame]);
   const pickRef = useRef(onPick);
   useEffect(() => {
     pickRef.current = onPick;
@@ -135,6 +156,33 @@ export function FieldMap({
       map.removeSource("boundary");
     };
   }, [map, boundary]);
+  useEffect(() => {
+    if (!map?.getLayer("area")) return;
+    // Keep an invisible fill active for point hit testing.
+    map.setPaintProperty("area", "fill-opacity", showBoundary ? 0.08 : 0);
+    map.setLayoutProperty(
+      "outline",
+      "visibility",
+      showBoundary ? "visible" : "none",
+    );
+  }, [map, showBoundary, boundary]);
+  useEffect(() => {
+    setOverlayError(false);
+    if (!map || !zones?.length) return;
+    let remove: (() => void) | undefined;
+    let active = true;
+    import("./zoneOverlay")
+      .then(({ showZones }) => {
+        if (active) remove = showZones(map, zones);
+      })
+      .catch(() => {
+        if (active) setOverlayError(true);
+      });
+    return () => {
+      active = false;
+      remove?.();
+    };
+  }, [zones, map]);
   useEffect(() => {
     if (!follow || !map) return;
     const sync = () => {
@@ -278,6 +326,9 @@ export function FieldMap({
               boundary={boundary}
               product={swipe}
               follow={map}
+              onFrame={setReferenceFrame}
+              zones={zones}
+              showBoundary={showBoundary}
               opacity={opacity}
               point={point}
               outline={outline}
@@ -301,9 +352,12 @@ export function FieldMap({
           ⌖ Fit field
         </button>
       )}
-      {problem && (
+      {(problem || overlayError || (swipe && referenceFrame === "failed")) && (
         <p className="warning" role="alert">
-          {problem}
+          {problem ||
+            (overlayError
+              ? "Saved zone overlay unavailable."
+              : "Reference map unavailable.")}
         </p>
       )}
     </>

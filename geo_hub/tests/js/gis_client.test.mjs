@@ -50,6 +50,7 @@ const page = (id, next_cursor) => ({
   kind: query.kind,
   observations: [{ product_id: id }],
   fusion: { daily: [id] },
+  screening: [{source_id:id}],
   more: !!next_cursor,
   next_cursor,
 });
@@ -120,6 +121,7 @@ test("a single page preserves server analytics, appending invalidates partial re
     ["one", "two"],
   );
   assert.equal(both.page.fusion, undefined);
+  assert.equal(both.page.screening, undefined);
   assert.deepEqual(first.page.fusion.daily, ["one"]);
   const moved = await loadObservations(
     { ...query, point: [0, 0] },

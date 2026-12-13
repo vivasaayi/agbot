@@ -1,6 +1,6 @@
 # Field and catalog projection
 
-SQLite remains authoritative for writes and access decisions. This full-snapshot
+SQLite remains authoritative for appliance writes and access decisions. The independent [hosted NDVI catalog](raster-authority.md) owns its own publications. This full-snapshot
 import maintains a separate PostGIS read model for spatial searches. It copies
 field geometry, product metadata needed to locate hits and random revision
 identifiers for each organization and layer. It

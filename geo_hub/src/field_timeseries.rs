@@ -227,7 +227,10 @@ fn values_within_field(
     let epsg = raster
         .epsg
         .ok_or_else(|| "raster has no EPSG code".to_string())?;
-    let zone = crate::utm::UtmZone::from_epsg(epsg).map_err(|err| err.to_string())?;
+    let zone = (epsg != 4326)
+        .then(|| crate::utm::UtmZone::from_epsg(epsg))
+        .transpose()
+        .map_err(|err| err.to_string())?;
     let transform = raster
         .geo_transform
         .ok_or_else(|| "raster has no geotransform".to_string())?;
@@ -240,7 +243,7 @@ fn values_within_field(
             let y = transform[3]
                 + (f64::from(col) + 0.5) * transform[4]
                 + (f64::from(row) + 0.5) * transform[5];
-            let (lat, lon) = crate::utm::utm_to_wgs84(x, y, zone);
+            let (lat, lon) = zone.map_or((y, x), |zone| crate::utm::utm_to_wgs84(x, y, zone));
             if geometry_contains(boundary, (lon, lat))? {
                 selected.push(raster.values[(row * raster.width + col) as usize]);
             }
@@ -250,6 +253,51 @@ fn values_within_field(
         return Err("field contains no raster pixel centers".to_string());
     }
     Ok(selected)
+}
+
+/// Shared by the online indexer and offline PostGIS edge importer.
+pub fn field_raster_stats(
+    path: &str,
+    field_id: &str,
+    boundary: Option<&str>,
+) -> Result<Vec<(ZonalStat, f64)>, FieldTimeseriesError> {
+    // Same local single-band read path as the raster application pipelines
+    // (drought/composite): full-band read with the GeoTIFF nodata tag as the
+    // invalid sentinel (NaN pixels are invalid too).
+    let raster_error = |source| FieldTimeseriesError::Raster {
+        path: path.to_string(),
+        source,
+    };
+    let mut reader = raster_io::GeoTiffReader::open(path).map_err(raster_error)?;
+    let nodata = reader.info().nodata.map(|n| n as f32);
+    let values = reader.read_band().map_err(raster_error)?.to_f32();
+    let loaded = LoadedRaster {
+        values,
+        valid_mask: Vec::new(),
+        spatial_ref: reader.spatial_ref().map_err(raster_error)?,
+        epsg: reader.info().epsg,
+        geo_transform: reader.info().geo_transform,
+        width: reader.info().width,
+        height: reader.info().height,
+    };
+    let values = match boundary {
+        Some(json) => {
+            let boundary: serde_json::Value = serde_json::from_str(json).map_err(|err| {
+                FieldTimeseriesError::InvalidFieldBoundary {
+                    field_id: field_id.to_string(),
+                    message: err.to_string(),
+                }
+            })?;
+            values_within_field(&loaded, &boundary).map_err(|message| {
+                FieldTimeseriesError::InvalidFieldBoundary {
+                    field_id: field_id.to_string(),
+                    message,
+                }
+            })?
+        }
+        None => loaded.values,
+    };
+    zonal_stats(&values, nodata).ok_or_else(|| FieldTimeseriesError::NoValidPixels(path.into()))
 }
 
 /// Extract the five zonal statistics from a field-scoped L2 index product
@@ -288,49 +336,18 @@ pub async fn extract_and_append_field_stats(
         .as_deref()
         .ok_or_else(|| FieldTimeseriesError::NoTemporalStart(product.product_id.clone()))?;
 
-    // Same local single-band read path as the raster application pipelines
-    // (drought/composite): full-band read with the GeoTIFF nodata tag as the
-    // invalid sentinel (NaN pixels are invalid too).
-    let raster_error = |source| FieldTimeseriesError::Raster {
-        path: path.to_string(),
-        source,
-    };
-    let mut reader = raster_io::GeoTiffReader::open(path).map_err(raster_error)?;
-    let nodata = reader.info().nodata.map(|n| n as f32);
-    let values = reader.read_band().map_err(raster_error)?.to_f32();
-    let loaded = LoadedRaster {
-        values,
-        valid_mask: Vec::new(),
-        spatial_ref: reader.spatial_ref().map_err(raster_error)?,
-        epsg: reader.info().epsg,
-        geo_transform: reader.info().geo_transform,
-        width: reader.info().width,
-        height: reader.info().height,
-    };
     let boundary: Option<(String,)> =
         sqlx::query_as("SELECT boundary_json FROM fields WHERE field_id = ?")
             .bind(field_id)
             .fetch_optional(pool)
             .await?;
-    let values = match boundary {
-        Some((json,)) => {
-            let boundary: serde_json::Value = serde_json::from_str(&json).map_err(|err| {
-                FieldTimeseriesError::InvalidFieldBoundary {
-                    field_id: field_id.to_string(),
-                    message: err.to_string(),
-                }
-            })?;
-            values_within_field(&loaded, &boundary).map_err(|message| {
-                FieldTimeseriesError::InvalidFieldBoundary {
-                    field_id: field_id.to_string(),
-                    message,
-                }
-            })?
-        }
-        None => loaded.values,
-    };
-    let stats = zonal_stats(&values, nodata)
-        .ok_or_else(|| FieldTimeseriesError::NoValidPixels(product.product_id.clone()))?;
+    let stats = field_raster_stats(path, field_id, boundary.as_ref().map(|r| r.0.as_str()))
+        .map_err(|err| match err {
+            FieldTimeseriesError::NoValidPixels(_) => {
+                FieldTimeseriesError::NoValidPixels(product.product_id.clone())
+            }
+            other => other,
+        })?;
 
     let entity_ref = field_entity_ref(field_id);
     let source_ref = product_source_ref(&product.product_id);
@@ -734,6 +751,8 @@ pub struct YearStats {
 /// values of that source only).
 #[derive(Debug, Clone, Serialize)]
 pub struct FieldSeriesSummary {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screening: Option<crate::ndvi_screen::Screening>,
     pub field_id: String,
     pub metric: String,
     pub series_basis: String,
@@ -809,7 +828,21 @@ pub async fn summarize_field_series(
         "merged"
     };
 
+    // Avoid scoring a discontinuity between unaligned sources.
+    let screening = (metric == "sat.ndvi.mean"
+        && response.harmonization.iter().all(|h| h.method != "none"))
+    .then(|| {
+        let today = chrono::Utc::now().date_naive();
+        crate::ndvi_screen::assess(
+            points.iter().filter_map(|p| {
+                let t = chrono::DateTime::parse_from_rfc3339(&p.t).ok()?;
+                Some((t.with_timezone(&chrono::Utc).date_naive(), p.value))
+            }),
+            today,
+        )
+    });
     let mut summary = FieldSeriesSummary {
+        screening,
         field_id: field_id.to_string(),
         metric: metric.to_string(),
         series_basis: series_basis.to_string(),

@@ -556,3 +556,46 @@ p[role="alert"] {
 .split:focus-visible::-moz-range-thumb {
   outline: 3px solid #ffca68;
 }
+.tools .overlays {
+  grid-column: 1/-1;
+}
+.overlays input[type="checkbox"] {
+  width: auto;
+  vertical-align: middle;
+  margin: 0 6px 0 0;
+}
+.overlays dialog {
+  width: min(94vw, 650px);
+  border: 0;
+  border-radius: 14px;
+  color: inherit;
+}
+.overlays dialog::backdrop {
+  background: #061b1bbc;
+}
+.overlays dialog p,
+.overlays dialog input {
+  margin: 10px 0;
+}
+.tools .overlays button {
+  width: auto;
+  border-color: #d6ded9;
+  margin: 10px 0 0;
+}
+.tools .overlays dialog button {
+  margin: 0;
+}
+.scan {
+  height: min(50vh, 420px);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.comparisons select {
+  width: auto;
+  margin: 0;
+}
+@media (min-width: 801px) {
+  .timeline {
+    max-height: 45dvh;
+  }
+}

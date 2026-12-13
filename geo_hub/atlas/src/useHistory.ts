@@ -56,6 +56,7 @@ export function useHistory(
           ? {
               ...previous,
               fusion: undefined,
+              screening: undefined,
               area_ha: null,
               observations: previous.observations.map((row) => ({
                 ...row,

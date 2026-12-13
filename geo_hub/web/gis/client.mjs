@@ -206,6 +206,7 @@ export async function loadObservations(query, pages, read, previous) {
             ...data,
             observations: [...prior.observations, ...data.observations],
             fusion: undefined,
+            screening: undefined,
           }
         : data,
     };

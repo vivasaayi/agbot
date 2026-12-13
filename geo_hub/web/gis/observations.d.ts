@@ -60,6 +60,18 @@ export type Page = {
   point?: Point | null;
   next_cursor?: string | null;
   fusion?: Fusion | null;
+  screening?: {
+    source_id: string;
+    grid_id: string;
+    signal: {
+      status: "decline" | "increase" | "stable" | "stale" | "insufficient";
+      latest_day: string | null;
+      confidence: string;
+      days: number;
+      delta: number | null;
+      threshold: number | null;
+    };
+  }[];
   change: { colors: number[][]; domain: number[] };
   area_ha: number | null;
   boundary: unknown;

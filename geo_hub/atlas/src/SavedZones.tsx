@@ -1,21 +1,15 @@
 import { useEffect, useState } from "react";
-import { request, type Point } from "./history";
+import { request, type Saved } from "./history";
 import { ZoneTools, type DrawingProps } from "./Zone";
-
-type Saved = {
-  zone_id: string;
-  name: string;
-  ring: Point[];
-  version: number;
-  archived: boolean;
-};
 
 export function SavedZones({
   fieldId,
+  onZones,
   ...tools
-}: DrawingProps & { fieldId: string }) {
+}: DrawingProps & { fieldId: string; onZones: (zones: Saved[]) => void }) {
   const path = "/api/portal/fields/" + encodeURIComponent(fieldId) + "/zones";
   const [zones, list] = useState<Saved[]>([]);
+  useEffect(() => onZones(zones), [zones, onZones]);
   const [selected, select] = useState<Saved>();
   const [name, rename] = useState("");
   const [saving, setSaving] = useState(false);

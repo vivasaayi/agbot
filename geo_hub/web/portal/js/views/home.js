@@ -24,39 +24,31 @@ function fieldCard(card) {
   item.className = "field-card";
   item.href = `#/field/${encodeURIComponent(card.field_id)}`;
 
-  const badges = [];
-  if (card.latest_finding_severity) {
-    badges.push(
-      `<span class="pill ${severityClass(card.latest_finding_severity)}">
-        ${card.latest_finding_severity}
-      </span>`,
-    );
-  }
-  if (card.open_recommendations > 0) {
-    badges.push(
-      `<span class="pill pill-recs">${card.open_recommendations} to do</span>`,
-    );
-  }
-  if (card.recent_alerts_7d > 0) {
-    badges.push(
-      `<span class="pill pill-alerts">${card.recent_alerts_7d} alerts (7d)</span>`,
-    );
-  }
-
   const cropSeason = [card.crop, card.season].filter(Boolean).join(" · ");
   item.innerHTML = `
     <div class="field-card-top">
       <span class="field-name"></span>
-      <span class="field-badges">${badges.join("")}</span>
+      <span class="field-badges"></span>
     </div>
     <div class="field-card-meta">
       <span class="field-crop"></span>
-      <span class="field-scene muted">Latest scene: ${formatDate(
-        card.latest_scene_at,
-      )}</span>
+      <span class="field-scene muted"></span>
     </div>
   `;
-  // Names and crop labels come from user data; assign via textContent.
+  function badge(style, label) {
+    const pill = document.createElement("span");
+    pill.className = "pill " + style;
+    pill.textContent = label;
+    item.querySelector(".field-badges").append(pill);
+  }
+  if (card.latest_finding_severity) {
+    badge(severityClass(card.latest_finding_severity), card.latest_finding_severity);
+  }
+  if (card.open_recommendations > 0) badge("pill-recs", `${card.open_recommendations} to do`);
+  if (card.recent_alerts_7d > 0) badge("pill-alerts", `${card.recent_alerts_7d} ${card.recent_alerts_7d === 1 ? "alert" : "alerts"} (7d)`);
+  item.querySelector(".field-scene").textContent = card.latest_scene_at
+    ? "Latest scene " + formatDate(card.latest_scene_at)
+    : "No scenes yet";
   item.querySelector(".field-name").textContent = card.name;
   item.querySelector(".field-crop").textContent = cropSeason || "—";
   return item;
@@ -69,7 +61,14 @@ export async function renderHome(container) {
     <h2>Your fields</h2>
     <a href="#/add-field" class="primary-button">Add field</a>
     <p id="home-summary" class="muted" hidden></p>
-    <div id="field-list" class="card-list">
+    <label hidden>Show fields
+      <select id="home-filter" disabled>
+        <option value="all">All fields</option>
+        <option value="alerts">Alerts in the last 7 days</option>
+        <option value="tasks">Open recommendations</option>
+      </select>
+    </label>
+    <div id="field-list" class="card-list" aria-live="polite">
       <p class="muted">Loading fields…</p>
     </div>
   `;
@@ -106,9 +105,19 @@ export async function renderHome(container) {
         '<p class="muted">Add your first field to start monitoring. You can draw its boundary on a map or import a GeoJSON file.</p>';
       return;
     }
-    for (const card of cards) {
-      list.appendChild(fieldCard(card));
-    }
+    const filter = section.querySelector("#home-filter");
+    filter.closest("label").hidden = false;
+    filter.disabled = false;
+    filter.onchange = () => {
+      const selected = cards.filter(card => {
+        if (filter.value === "alerts") return card.recent_alerts_7d > 0;
+        if (filter.value === "tasks") return card.open_recommendations > 0;
+        return true;
+      });
+      list.replaceChildren(...selected.map(fieldCard));
+      if (!selected.length) list.textContent = "No fields match this filter.";
+    };
+    filter.onchange();
   } catch (error) {
     list.innerHTML = "";
     const message = document.createElement("p");

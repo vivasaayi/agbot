@@ -31,6 +31,7 @@ pub mod landsat;
 pub mod landsat_derive;
 pub mod lst_rasters;
 pub mod modis;
+pub mod ndvi_screen;
 pub mod pc_sign;
 pub mod pipeline;
 pub mod pipeline_worker;
