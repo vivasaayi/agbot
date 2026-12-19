@@ -50,7 +50,7 @@ const page = (id, next_cursor) => ({
   kind: query.kind,
   observations: [{ product_id: id }],
   fusion: { daily: [id] },
-  screening: [{source_id:id}],
+  screening: [{ source_id: id }],
   more: !!next_cursor,
   next_cursor,
 });
@@ -182,4 +182,36 @@ test("reselecting a pixel preserves the viewport anchor until the boundary chang
     moved,
   );
   assert.equal(revised.page.boundary.east, 2);
+});
+
+import { atlasPin, readAtlasPin } from "../../web/gis/client.mjs";
+
+test("private pin is field-bound and coordinates stay in the fragment", () => {
+  const field = "north & east";
+  const href = atlasPin(field, { lat: 0.000012345, lon: -87.2 });
+  const url = new URL(href, "https://example.org");
+  assert.equal(url.searchParams.get("field"), field);
+  assert.equal(url.searchParams.size, 1);
+  assert.deepEqual(readAtlasPin(url, field), [-87.2, 0.000012345]);
+  assert.equal(readAtlasPin(url, "south"), undefined);
+  assert.throws(() => atlasPin("", { lat: 0, lon: 1 }));
+  assert.throws(() => atlasPin(field, { lat: NaN, lon: 1 }));
+});
+
+test("reject malformed or ambiguous pins without selecting the origin", () => {
+  const url = new URL("https://example.org/?field=a");
+  for (const hash of [
+    "",
+    "#point=,",
+    "#point=1,181",
+    "#point=2,3&point=0,0",
+    "#point=0x50,1",
+  ]) {
+    url.hash = hash;
+    assert.equal(readAtlasPin(url, "a"), undefined);
+  }
+  url.hash = "#point=0,0";
+  assert.deepEqual(readAtlasPin(url, "a"), [0, 0]);
+  url.search = "?field=a&field=b";
+  assert.equal(readAtlasPin(url, "a"), undefined);
 });

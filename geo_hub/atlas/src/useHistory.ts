@@ -70,6 +70,7 @@ export function useHistory(
     busy,
     error,
     loadMore: () => show(pages + 1),
+    loadBatch: () => show(pages + 5),
     reset: () => show(1),
     retry: () => refresh(retry + 1),
   };

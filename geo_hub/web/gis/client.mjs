@@ -226,3 +226,29 @@ export async function loadObservations(query, pages, read, previous) {
   }
   return history;
 }
+
+/** Keep coordinates out of initial page requests and preserve the native
+ * sample location, including for high-resolution drone products.
+ * @param {string} field @param {{lat:number, lon:number}} pin
+ */
+export function atlasPin(field, { lat, lon }) {
+  if (!field.trim()) throw new RangeError("Choose a field.");
+  checkPoint([lon, lat]);
+  return atlasLink(field) + "#point=" + lat + "," + lon;
+}
+
+/** Only restore a pin for an explicitly selected, authorized field.
+ * Geo Hub validates the actual boundary before reading any raster.
+ * @param {URL} url @param {string} field
+ * @returns {import("./observations").Point | undefined}
+ */
+export function readAtlasPin(url, field) {
+  const fields = url.searchParams.getAll("field");
+  const pins = new URLSearchParams(url.hash.slice(1)).getAll("point");
+  if (!field || fields.length !== 1 || fields[0] !== field || pins.length !== 1)
+    return;
+  if (!pins[0].split(",").every((s) => /^-?\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(s)))
+    return;
+  const pin = parseCoordinates(pins[0]);
+  if (pin) return [pin.lon, pin.lat];
+}

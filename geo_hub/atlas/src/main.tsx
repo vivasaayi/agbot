@@ -1,5 +1,8 @@
 import type { LayerKind } from "../../web/gis/observations";
 import {
+  atlasLink,
+  atlasPin,
+  readAtlasPin,
   changeTileTemplate,
   observationLayers,
 } from "../../web/gis/client.mjs";
@@ -23,6 +26,8 @@ import {
 import "./style.css";
 import { fusionForSelection } from "./fusion";
 import { download } from "./export";
+import { ContextPanel } from "./ContextPanel";
+import { SeasonPanel } from "./SeasonPanel";
 import { useHistory } from "./useHistory";
 
 const layers = Object.keys(observationLayers) as LayerKind[];
@@ -107,8 +112,20 @@ function Trend({
 
 function Workspace({ field }: { field: Field }) {
   const [kind, setKind] = useState<LayerKind>("ndvi"),
-    [point, pick] = useState<Point>(),
+    [point, setPoint] = useState<Point | undefined>(() =>
+      readAtlasPin(new URL(location.href), field.field_id),
+    ),
     [selection, select] = useState("");
+  function pick(next?: Point) {
+    setPoint(next);
+    history.replaceState(
+      null,
+      "",
+      next
+        ? atlasPin(field.field_id, { lat: next[1], lon: next[0] })
+        : atlasLink(field.field_id),
+    );
+  }
   const [draft, setDraft] = useState<Point[]>();
   const [zone, setZone] = useState<Point[]>();
   const unit = observationLayers[kind].unit;
@@ -120,15 +137,8 @@ function Workspace({ field }: { field: Field }) {
   const [opacity, fade] = useState(94),
     [compare, mark] = useState(""),
     [showA, toggle] = useState(false);
-  const { page, boundary, busy, error, retry, loadMore, reset } = useHistory(
-    field.field_id,
-    kind,
-    source,
-    start,
-    end,
-    point,
-    zone,
-  );
+  const { page, boundary, busy, error, retry, loadMore, loadBatch, reset } =
+    useHistory(field.field_id, kind, source, start, end, point, zone);
   const all = page?.observations ?? [];
   const rows = useMemo(
     () => timeline(page?.observations ?? [], source, start, end),
@@ -160,6 +170,9 @@ function Workspace({ field }: { field: Field }) {
           acquired_at: d.day,
           value: d.value,
           source: "fused",
+          contributors: [
+            ...new Set(d.products.map((id) => byId.get(id)!.source_id)),
+          ].join(" · "),
         }))
       : undefined;
   const [saved, setSaved] = useState<Saved[]>([]);
@@ -261,7 +274,23 @@ function Workspace({ field }: { field: Field }) {
             />{" "}
             Active zones ({zones.length})
           </label>
-          <CloudInspector onOpen={() => play(false)} />
+          <CloudInspector
+            onOpen={() => play(false)}
+            fieldId={field.field_id}
+            boundary={boundary}
+            point={point}
+            rows={point && !busy && !error ? rows : []}
+            layer={kind.toUpperCase() + suffix}
+            onLocate={(p) => {
+              if (zone || draft) {
+                window.alert(
+                  "Finish or clear the zone before locating a scan.",
+                );
+                return;
+              }
+              pick(p);
+            }}
+          />
         </div>
         <h2>Filter history</h2>
         <label>
@@ -645,6 +674,14 @@ function Workspace({ field }: { field: Field }) {
                 </details>
                 {inspecting && page && !busy && !error && (
                   <>
+                    <ContextPanel
+                      key={active.product_id}
+                      field={field.field_id}
+                      active={active}
+                      rows={rows}
+                      more={page.more}
+                    />
+                    <SeasonPanel rows={rows} kind={kind} more={page.more} />
                     {signal && (
                       <div className="fusion">
                         <strong>
@@ -757,7 +794,11 @@ function Workspace({ field }: { field: Field }) {
                               key={day.product_id}
                               onClick={() => choose(day.product_id)}
                             >
-                              <span>{date(day)}</span>
+                              <span>
+                                {date(day)}
+                                <br />
+                                <small>{day.contributors}</small>
+                              </span>
                               <b>
                                 {value(day)}
                                 {suffix}
@@ -814,9 +855,16 @@ function Workspace({ field }: { field: Field }) {
                 </button>
               ))}
             {page?.more && !error && (
-              <button disabled={busy} onClick={loadMore}>
-                Load older observations
-              </button>
+              <>
+                <button disabled={busy} onClick={loadMore}>
+                  Load older observations
+                </button>
+                {point && (
+                  <button disabled={busy} onClick={loadBatch}>
+                    Load up to 5 older pages
+                  </button>
+                )}
+              </>
             )}
           </>
         )}

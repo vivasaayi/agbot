@@ -15,8 +15,29 @@ chart uses elapsed time along its horizontal axis. Select a dot or its row to
 view the corresponding raster. Sensor and date filters apply across the
 catalog. Use **Load older observations** to extend the chart and slider.
 
-The portal's **View pixel history** link still opens the separate public
-archive search. This workspace uses locally processed products only. It will
+In the farmer portal, tap the field to preview the latest usable local
+NDVI reading. **Compare this point in Atlas** opens the same field and
+coordinates. **Public archive** remains a separate provider search. The
+private link stores the selected coordinates in the URL fragment. Treat
+the link as private. Geo Hub checks ownership and field containment when
+sampling. Use **Clear** to remove the pin. If a saved point is outside the
+current boundary, clear the point and choose another.
+
+## Year-over-year comparison
+
+Select a pixel or draw a zone. **Comparison evidence** lists five annual
+30-day windows ending on the calendar anniversary of the newest usable
+observation in the filtered history. February 29 clips to February 28 in
+non-leap years. Use **Load up to 5 older pages** on a pixel to extend the
+sample. A partial history can change the comparison as more pages arrive.
+
+Each annual value is the median of daily medians from the same sensor ID,
+grid and resolution. Days are UTC and zone means require 80% usable area.
+A window needs two distinct observed days. The change compares the newest
+window with the immediately preceding year. Missing years stay empty.
+Verify planting dates and crop stage before interpreting a shift.
+
+This workspace uses locally processed products only. It will
 have no data until the server has accepted products for that field. A recorded
 value describes a sensor footprint, which may extend beyond the boundary.
 Product confidence applies to the raster as a whole. The chart preserves
@@ -50,8 +71,60 @@ Choose **Inspect LiDAR** to preview a local `point_cloud.pcd` produced by
 float triples, up to 8 MiB and 200,000 points. Three.js loads when opening
 a supported file. Drag to orbit and zoom with the wheel or a pinch. The
 preview uses sensor-local coordinates in metres. Planar scans remain flat.
-There is no georeferencing, height reconstruction, field attachment or file
-upload. Closing the preview releases the scan and rendering resources.
+To place a levelled scan, select a field pin and load **Scan georeference
+JSON**. Supply a UTF-8 sidecar of at most 16 KiB. Use the actual SHA-256
+of the unmodified PCD file and survey metadata. Example structure
+
+```json
+{
+  "version": 1, "frame": "local-enu-yaw", "field_id": "plot",
+  "acquired_at": "2026-09-01T10:00:00Z", "pcd_sha256": "<64 lowercase hex digits>",
+  "origin": [-93.68, 42.03], "ellipsoid_height_m": 120, "yaw_deg": 0
+}
+```
+
+The origin is WGS84 longitude and latitude. At zero yaw the X, Y and Z
+axes point east, north and up. Yaw rotates clockwise in degrees. The
+local tangent approximation is limited to 500 m from the origin and
+latitudes within 80° of the equator. **Locate scan origin** selects that
+point on the map. At an existing pin, the closest eligible horizontal
+return within 1 m gives ellipsoidal height. When available, Atlas also
+shows the nearest valid drone pixel in the loaded layer within one hour
+of the scan. Verify registration and capture times independently.
+This comparison cannot establish canopy height or survey accuracy.
+Closing the preview releases the scan. Neither file is uploaded.
+
+## Match imagery with weather and soil
+
+Open **Weather and soil correlations** on a sampled pixel or zone. The
+authenticated field context endpoint returns up to 366 days ending at the
+selected acquisition. It reads stored Open-Meteo forecasts, valid zone
+moisture readings and located, unflagged IoT moisture samples. Forecasts
+are grouped by request location. A device must belong to the same
+organization and field, including the field recorded at ingestion.
+If any input scan exceeds 20,000 records, correlation is withheld.
+
+Within the selected imagery sensor, grid and resolution, keep at most
+one nearest pair per UTC day per source within one hour. Ignore forecasts
+issued after the acquisition or the forecast validity time. Zones need
+80% usable coverage. Pearson r is descriptive and requires five paired
+days with variation in both series. Review the actual pairs. Field-level
+context cannot establish a cause or prove the probe sampled the pixel.
+
+## Prioritize scouting and review the year
+
+Choose **Compare zone health** when no drawing or zone is selected.
+Inspect up to eight saved zones at a time. The screen checks the latest
+two days of usable NDVI against their respective prior 60-day baselines.
+Each needs three earlier days. A decline must exceed the greater of 0.1
+and three scaled median absolute deviations. Two declines within 21 days
+prioritize scouting. Partial histories over 64 acquisitions are skipped.
+Check the evidence before taking action.
+
+On the farmer portal home page choose **Review last 12 months**. Each
+group of four fields includes current and previous-year NDVI, field work,
+recent alerts and outstanding recommendations. The dashboard labels
+missing coverage and limits the activity breakdown to 100 entries.
 
 ## Compare acquisitions
 
@@ -74,7 +147,8 @@ Select a pixel or zone, keep all sources visible and load the desired dates.
 lists the aligned values and **Raw trend** restores the original chart.
 The imagery, change tiles, zone exports and raw readings always retain their
 original values. **Geo Hub analysis** uses the server fit for a single
-page. **Browser analysis** recomputes one fit over all loaded observations
+page after checking the fit, daily values and contributor IDs against
+the loaded observations. Each fused day lists its contributing sensors. **Browser analysis** recomputes one fit over all loaded observations
 when you combine pages or the server lacks a matching version 1 fit.
 **Export fusion evidence** saves the calculation engine, method, unit,
 geometry, raw products, fit coefficients, errors and daily contributors as

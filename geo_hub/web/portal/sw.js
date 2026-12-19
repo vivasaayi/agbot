@@ -11,7 +11,7 @@
 // - There is intentionally NO background sync: mutations made while offline
 //   are not queued or replayed. The user must retry once back online.
 
-const CACHE_VERSION = "agbot-portal-v15";
+const CACHE_VERSION = "agbot-portal-v17";
 
 const PRECACHE_URLS = [
   "/workspace/gis/client.mjs",
@@ -24,6 +24,9 @@ const PRECACHE_URLS = [
   "/portal/js/auth.js",
   "/portal/js/chart.js",
   "/portal/js/season.js",
+  "/portal/js/dashboard.js",
+  "/portal/js/views/year.js",
+  "/portal/js/pixel.js",
   "/portal/js/views/monitoring.js",
   "/portal/js/views/login.js",
   "/portal/js/views/home.js",

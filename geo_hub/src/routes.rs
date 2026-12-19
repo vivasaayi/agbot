@@ -324,6 +324,7 @@ pub(crate) mod management_zones;
 mod marketplace;
 mod mobile;
 mod modis_routes;
+pub(crate) mod field_context;
 pub(crate) mod observations;
 mod orthomosaic_routes;
 mod pipeline_routes;

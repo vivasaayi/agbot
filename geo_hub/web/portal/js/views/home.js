@@ -1,5 +1,6 @@
 // Home view: one card per field with health-at-a-glance badges.
 
+import { setupYear } from "./year.js";
 import { fields, notificationsSummary } from "../api.js";
 
 const SEVERITY_ORDER = ["critical", "high", "medium", "low"];
@@ -61,6 +62,7 @@ export async function renderHome(container) {
     <h2>Your fields</h2>
     <a href="#/add-field" class="primary-button">Add field</a>
     <p id="home-summary" class="muted" hidden></p>
+    <section id="field-year" hidden></section>
     <label hidden>Show fields
       <select id="home-filter" disabled>
         <option value="all">All fields</option>
@@ -105,6 +107,7 @@ export async function renderHome(container) {
         '<p class="muted">Add your first field to start monitoring. You can draw its boundary on a map or import a GeoJSON file.</p>';
       return;
     }
+    setupYear(section, cards);
     const filter = section.querySelector("#home-filter");
     filter.closest("label").hidden = false;
     filter.disabled = false;

@@ -146,15 +146,52 @@ export function fusionForSelection(
   rows: Observation[],
   server?: import("../../web/gis/observations").Fusion | null,
 ) {
-  if (server?.version === 1) {
-    const ids = new Set(rows.map((row) => row.product_id));
-    if (
-      server.daily.every(
-        (day) => day.products.length && day.products.every((id) => ids.has(id)),
-      )
-    ) {
-      return { engine: "server", evidence: server };
-    }
-  }
-  return { engine: "browser", evidence: fuse(rows) };
+  const local = fuse(rows);
+  // Matching IDs alone cannot establish that a fit was computed for this
+  // pixel. A previous pin often has exactly the same products and dates.
+  if (server?.version === 1 && matchesEvidence(server, local))
+    return { engine: "server", evidence: server };
+  return { engine: "browser", evidence: local };
+}
+
+function matchesEvidence(
+  server: import("../../web/gis/observations").Fusion,
+  local: ReturnType<typeof fuse>,
+) {
+  const near = (a: number | null, b: number | null) =>
+    a === b ||
+    (a != null && b != null && Number.isFinite(a) && Math.abs(a - b) < 1e-9);
+  return (
+    (server.reference ?? undefined) === local.reference &&
+    (server.grid ?? undefined) === local.grid &&
+    (server.resolution ?? undefined) === local.resolution &&
+    Array.isArray(server.fits) &&
+    server.fits.length === local.fits.length &&
+    server.fits.every((f, i) => {
+      const expected = local.fits[i];
+      return (
+        f.source === expected.source &&
+        f.grid === expected.grid &&
+        f.resolution === expected.resolution &&
+        f.accepted === expected.accepted &&
+        f.pairs === expected.pairs &&
+        near(f.offset, expected.offset) &&
+        near(f.rawError, expected.rawError) &&
+        near(f.heldOutError, expected.heldOutError)
+      );
+    }) &&
+    Array.isArray(server.daily) &&
+    server.daily.length === local.daily.length &&
+    server.daily.every((day, i) => {
+      const expected = local.daily[i];
+      const products = new Set(day.products);
+      return (
+        day.day === expected.day &&
+        near(day.value, expected.value) &&
+        products.size === day.products.length &&
+        products.size === expected.products.length &&
+        expected.products.every((id) => products.has(id))
+      );
+    })
+  );
 }

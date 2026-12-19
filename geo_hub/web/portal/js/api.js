@@ -5,6 +5,7 @@
 // backend path string literal from this file and asserts it matches a
 // route registered in geo_hub/src/server.rs.
 
+import { loadObservations } from "/workspace/gis/client.mjs";
 import { getToken, clearSession } from "./auth.js";
 
 // Same-origin base URL: the portal is served by geo_hub itself.
@@ -74,7 +75,7 @@ function navigateToLogin() {
  * session and returns to #/login on 401, and surfaces the service worker's
  * offline sentinel ({offline:true}, 503) via OFFLINE_EVENT.
  */
-async function request(method, path, { body, auth = true } = {}) {
+async function request(method, path, { body, auth = true, signal } = {}) {
   const headers = { Accept: "application/json" };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -89,9 +90,11 @@ async function request(method, path, { body, auth = true } = {}) {
   const response = await fetch(BASE_URL + path, {
     method,
     headers,
+    signal,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
+  signal?.throwIfAborted();
   if (response.status === 401) {
     clearSession();
     if (auth) navigateToLogin();
@@ -120,6 +123,16 @@ async function request(method, path, { body, auth = true } = {}) {
   }
 
   return payload;
+}
+
+// One bounded page for the pin preview. Atlas can page through older dates.
+export async function pixelHistory(field, point, signal) {
+  const { page } = await loadObservations(
+    { field, point, kind: "ndvi" },
+    1,
+    (path) => request("GET", path, { signal }),
+  );
+  return page;
 }
 
 // --- Session ---------------------------------------------------------------

@@ -386,3 +386,18 @@ select:focus {
 .home-view label[hidden] { display: none; }
 #home-filter { margin: .25rem 0 .75rem; }
 .field-name, .field-crop { overflow-wrap: anywhere; }
+
+/* Rolling field histories */
+#field-year { margin: 1rem 0; overflow-wrap: anywhere; }
+#field-year h3, #field-year h4 { margin: .4rem 0; }
+#field-year p { margin: .45rem 0; font-size: .9rem; }
+#field-year article { padding: .75rem; margin-bottom: .75rem; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); }
+#field-year a { display:inline-flex; min-height:44px; align-items:center; color:var(--green-dark); font-weight:600; }
+#field-year table { table-layout:fixed; width:100%; font-size: .81rem; font-variant-numeric:tabular-nums; border-collapse:collapse; }
+#field-year caption { padding:.6rem 0; font-weight:600; text-align:left; }
+#field-year td, #field-year th { border-bottom:1px solid var(--border); padding:.35rem .12rem; text-align:left; }
+#field-year th:first-child { width:24%; }
+#field-year th:last-child { width:36%; }
+.year-observed { background:var(--green-soft); }
+.year-nav:not([hidden]) { display:flex; gap:.5rem; }
+.year-nav button { min-height:44px; flex:1; }

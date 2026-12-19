@@ -71,3 +71,30 @@ test("same-sensor ties use stable reference grids and skip malformed dates", () 
   assert.equal(fuse([a, other]).grid, "grid-a");
   assert.equal(fuse([b, other]).grid, "grid-a");
 });
+
+test("daily evidence cannot reuse a product, move dates or cross grids", () => {
+  for (const tamper of [
+    (fit) => fit.daily[0].products.push(fit.daily[0].products[0]),
+    (fit) => {
+      fit.daily[0].day = "2001-02-03";
+    },
+    (fit) => {
+      fit.daily[0].value = null;
+    },
+    (fit) => {
+      fit.grid = "different";
+    },
+    (fit) => {
+      fit.daily.pop();
+    },
+    (fit) => {
+      fit.fits[0].accepted = false;
+    },
+  ]) {
+    const bad = fuse(pairs);
+    tamper(bad);
+    const result = fusionForSelection(pairs, bad);
+    assert.equal(result.engine, "browser");
+    assert.deepEqual(result.evidence, fuse(pairs));
+  }
+});

@@ -695,6 +695,10 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::observations::change),
         )
         .route(
+            "/api/portal/fields/:field_id/context",
+            get(routes::field_context::list),
+        )
+        .route(
             "/api/portal/fields/:field_id/observations",
             get(routes::observations::list).post(routes::observations::zone),
         )

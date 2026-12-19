@@ -3,6 +3,71 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const base = process.env.ATLAS_URL;
 const token = process.env.ATLAS_SESSION;
 assert.equal(new URL(base).hostname, "127.0.0.1");
+const atlas = base + "/workspace/atlas/?field=plot";
+const unselected = "Select a point inside the field to inspect its history.";
+
+async function verifyPin(page, click) {
+  // Only the third raster cell has these values. Swapping lat/lon would
+  // put the pin outside this narrow field, and centering would sample cell 2.
+  await page.goto(atlas + "#point=0.000050%2C0.000250");
+  await page.getByText("0.00005, 0.00025", { exact: true }).waitFor();
+  await page.locator(".details svg circle").first().waitFor();
+  const readings = page.locator(".row .observed b");
+  const expected = ["0.333", "0.333", "0.333", "0.338", "0.338", "0.338"];
+  assert.deepEqual((await readings.allTextContents()).sort(), expected);
+  await page.getByText("Comparison evidence", { exact: true }).click();
+  await page.getByText(/2025-09-01 · 0 days · Insufficient data/).waitFor();
+  await page
+    .getByText("Weather and soil correlations", { exact: true })
+    .click();
+  await page.getByText(/Soil moisture .*2 days/).waitFor();
+  await page.getByText(/Forecast air temperature .*2 days/).waitFor();
+  await click("Fused trend");
+  await page.getByText("Fused NDVI · 3 days").waitFor();
+  await page.getByText("Daily values", { exact: true }).click();
+  assert.deepEqual(await page.locator(".daily button b").allTextContents(), [
+    "0.338",
+    "0.338",
+    "0.338",
+  ]);
+  assert.deepEqual((await readings.allTextContents()).sort(), expected);
+  await click("Raw trend");
+  await click("Clear");
+  await page.getByText(unselected).waitFor();
+  assert.equal(page.url(), atlas, "Clearing should discard only the pin");
+  await page
+    .locator(".details svg circle")
+    .first()
+    .waitFor({ state: "detached" });
+}
+
+async function verifyRejectedPin(page, outside) {
+  const fragment = outside ? "0.001,0.001" : ",0.00015";
+  await page.goto(atlas + "#point=" + fragment);
+  const prompt = page.getByText(unselected);
+  const clear = page.getByRole("button", { name: "Clear", exact: true });
+  if (outside) {
+    const alert = page.locator(".details [role=alert]");
+    assert.match(await alert.innerText(), /inside the field/i);
+    await clear.click();
+  }
+  await prompt.waitFor();
+  // Clear starts a fresh catalog request after a rejected point. Before
+  // any product arrives the canvas is idle but has no interactive polygon.
+  await page.locator(".row").first().waitFor();
+  await page.locator('.map[aria-busy="false"]').waitFor();
+  assert.equal(await page.locator(".details svg circle").count(), 0);
+  await page.locator(".maplibregl-canvas").click();
+  await page.locator(".details svg circle").first().waitFor();
+  const url = new URL(page.url());
+  assert.equal(url.search, "?field=plot");
+  assert.ok(new URLSearchParams(url.hash.slice(1)).has("point"));
+  assert.deepEqual(
+    (await page.locator(".row .observed b").allTextContents()).sort(),
+    ["0.400", "0.400", "0.400", "0.405", "0.405", "0.405"],
+  );
+}
+
 const pcd = `VERSION 0.7
 FIELDS x y z
 SIZE 4 4 4
@@ -20,24 +85,29 @@ DATA ascii
     args: ["--enable-unsafe-swiftshader"],
   });
   try {
-    const response = await fetch(base + "/api/portal/fields/plot/zones", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + token,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        name: "Central",
-        ring: [
-          [0.00005, 0.00002],
-          [0.00025, 0.00002],
-          [0.00025, 0.00008],
-          [0.00005, 0.00008],
-          [0.00005, 0.00002],
-        ],
-      }),
-    });
-    assert.ok(response.ok, await response.text());
+    for (const id of ["scout", "plot"]) {
+      const response = await fetch(
+        base + "/api/portal/fields/" + id + "/zones",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            name: "Central",
+            ring: [
+              [0.00005, 0.00002],
+              [0.00025, 0.00002],
+              [0.00025, 0.00008],
+              [0.00005, 0.00008],
+              [0.00005, 0.00002],
+            ],
+          }),
+        },
+      );
+      assert.ok(response.ok, await response.text());
+    }
     for (const width of [1280, 390]) {
       const page = await browser.newPage({ viewport: { width, height: 850 } });
       const errors = [];
@@ -52,7 +122,18 @@ DATA ascii
       page.setDefaultTimeout(10000);
       const click = (name) =>
         page.getByRole("button", { name, exact: true }).click();
-      await page.goto(base + "/workspace/atlas/?field=plot");
+      await page.goto(
+        base + "/workspace/atlas/?field=scout#point=0.00005,0.00015",
+      );
+      await page
+        .getByText("Weather and soil correlations", { exact: true })
+        .click();
+      await page.getByText(/Soil moisture .*5 days .*r = 1.00/).waitFor();
+      await click("Compare zone health");
+      await page.getByText(/Scout first/).waitFor();
+      await click("Inspect Central");
+      await page.getByText("Zone inspector", { exact: true }).waitFor();
+      await verifyPin(page, click);
       await page.locator(".row").first().waitFor();
       await page.locator('.map[aria-busy="false"]').waitFor();
       assert.equal(
@@ -113,7 +194,31 @@ DATA ascii
       });
       await page.getByText(/Planar scan/).waitFor();
       assert.equal(await page.locator(".scan canvas").count(), 1);
-      await click("Close");
+      const metadata = {
+        version: 1,
+        frame: "local-enu-yaw",
+        field_id: "plot",
+        acquired_at: "2026-09-01T10:00:00Z",
+        origin: [0.00015, 0.00005],
+        ellipsoid_height_m: 120,
+        yaw_deg: 0,
+        pcd_sha256: require("node:crypto")
+          .createHash("sha256")
+          .update(pcd)
+          .digest("hex"),
+      };
+      await page.getByLabel("Scan georeference JSON").setInputFiles({
+        name: "geo.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(metadata)),
+      });
+      await page.getByText(/120.00 m above the WGS84 ellipsoid/).waitFor();
+      await page.getByText(/Drone NDVI at pin · 0.400/).waitFor();
+      await click("Locate scan origin");
+      await page.getByText("0.00005, 0.00015", { exact: true }).waitFor();
+      await click("Compare zone health");
+      await click("Inspect Central");
+      await page.getByText("Zone inspector", { exact: true }).waitFor();
       await page.locator(".scan canvas").waitFor({ state: "detached" });
       assert.equal(
         await page.evaluate(
@@ -125,11 +230,14 @@ DATA ascii
         await page.locator("[role=alert]").allTextContents(),
         [],
       );
+      // Force a fresh load instead of navigating within the current document.
+      await page.goto(base + "/health");
+      await verifyRejectedPin(page, width === 390);
       assert.deepEqual(errors, []);
       await page.close();
       console.log(
         width,
-        "Atlas playback, comparison, overlays, point sampling, local LiDAR and layout passed",
+        "Atlas pin handoff, recovery, fusion, playback, comparison, overlays, sampling, local LiDAR and layout passed",
       );
     }
   } finally {

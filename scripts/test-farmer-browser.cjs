@@ -120,6 +120,21 @@ async function main() {
     assert.deepEqual([...pin.keys()], ['point']);
     const coords = pin.get('point').split(',').map(Number);
     assert.ok(Math.abs(coords[0] - 42.03) < 0.01 && Math.abs(coords[1] + 93.68) < 0.01);
+    // The same click must also reach the authorized local field, including
+    // the explicit empty state before the first acquisition arrives.
+    await page.locator('#fd-pixel-summary').getByText(/No usable NDVI/).waitFor({timeout:8000});
+    const localPopup = page.waitForEvent('popup');
+    await page.locator('#fd-local-history').click();
+    const local = await localPopup;
+    await local.getByText(/No accepted NDVI images/).waitFor();
+    const opened = new URL(local.url());
+    assert.equal(opened.origin, url.origin);
+    assert.equal(opened.pathname, '/workspace/atlas/');
+    assert.deepEqual([...opened.searchParams], [['field', fieldId]]);
+    const localPin = new URLSearchParams(opened.hash.slice(1)).get('point').split(',').map(Number);
+    assert.deepEqual(localPin.map(n => +n.toFixed(6)), coords);
+    assert.equal(await local.locator('.details code').first().innerText(),localPin.map(n=>n.toFixed(5)).join(', '));
+    await local.close();
     const forecast=page.locator('#fd-weather-load');
     await forecast.waitFor({timeout:3000});
     if(process.env.AGBOT_LIVE_WEATHER==='1'){
@@ -142,6 +157,12 @@ async function main() {
     await page.locator('#farm-choice').selectOption(saved.field.farm_id);
     assert.ok(await page.locator('#farm-name').isHidden());
     await page.getByRole('link',{name:'Cancel',exact:true}).click();
+
+    await page.locator('#year-load').click();
+    const annual=page.locator('#year-results article').first();
+    await annual.getByText(/1 activity logged/).first().waitFor();
+    assert.equal(await annual.locator('tbody tr').count(),12);
+    assert.match(await annual.innerText(),/No observations/);
 
     // Re-present the revoked session to verify the expired-session path.
     const token = await page.evaluate(() => localStorage.getItem('agbot_portal_token'));

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { request, type Saved } from "./history";
+import { ZoneRisk } from "./ZoneRisk";
 import { ZoneTools, type DrawingProps } from "./Zone";
 
 export function SavedZones({
@@ -144,6 +145,9 @@ export function SavedZones({
             ) : null;
           })}
         </select>
+      )}
+      {!dirty && !zone && (
+        <ZoneRisk fieldId={fieldId} zones={zones} onInspect={choose} />
       )}
       {zone && (
         <form

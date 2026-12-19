@@ -13,6 +13,7 @@ import {
   fieldActivities,
   fieldActivitySummary,
   fieldOverview,
+  pixelHistory,
   pullWeather,
   fieldRecord,
   fieldTimeseries,
@@ -21,7 +22,8 @@ import {
   updateActivity,
   updateRecommendationStatus,
 } from "../api.js";
-import { atlasLink, explorerPin, layerLabel } from "/workspace/gis/client.mjs";
+import { inspectPixels } from "../pixel.js";
+import { atlasLink, atlasPin, explorerPin, layerLabel } from "/workspace/gis/client.mjs";
 import { setupMonitoring, setupSeason } from "./monitoring.js";
 import { renderTimeseriesChart } from "../chart.js";
 
@@ -261,7 +263,12 @@ export function renderField(container, fieldId) {
       <p><a id="fd-atlas">Open field workspace →</a></p>
       <div id="fd-map" class="field-map"><p class="muted">Loading map…</p></div>
       <div id="fd-pin" hidden>
-        <p class="muted small-note">Tap inside the field to compare satellite readings at one point. Opening the explorer shares that point with the public imagery provider.</p>
+        <p class="muted small-note">Tap inside the field to inspect locally processed imagery.</p>
+        <div id="fd-local" hidden>
+          <p id="fd-pixel-summary" class="signal-values" aria-live="polite"></p>
+          <a id="fd-local-history" target="_blank" rel="noopener noreferrer">Compare this point in Atlas ↗</a>
+          <p class="muted small-note">Opening the public archive shares this point with the imagery provider.</p>
+        </div>
         <a id="fd-pixel-history" target="_blank" rel="noopener noreferrer" hidden></a>
         <div id="fd-weather" hidden>
           <p class="muted small-note">Loading a forecast sends this point to <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>. Forecasts describe the surrounding area.</p>
@@ -342,6 +349,8 @@ export function renderField(container, fieldId) {
     refreshMonitoring: setupMonitoring(section, fieldId),
     displaySeason: setupSeason(section, fieldId),
     historyRequest: 0,
+    pixels: inspectPixels(section.querySelector("#fd-pixel-summary"), (point, signal) =>
+      pixelHistory(fieldId, point, signal)),
   };
 
   section.querySelector("#fd-atlas").href = atlasLink(fieldId);
@@ -370,6 +379,9 @@ async function loadOverviewAndSections(section, state) {
   const refresh = section.querySelector("#fd-refresh");
   refresh.disabled = true;
   section.querySelector("#fd-pin").hidden = true;
+  state.pixels.clear();
+  section.querySelector("#fd-local").hidden = true;
+  section.querySelector("#fd-weather").hidden = true;
   section.querySelector("#fd-pixel-history").hidden = true;
   state.map?.remove();
   state.map = null;
@@ -479,8 +491,11 @@ async function setupMap(section, state, overview) {
       marker.setLatLng(latlng);
     }
     const point = [lat.toFixed(6), lng.toFixed(6)].join(",");
+    section.querySelector("#fd-local").hidden = false;
+    section.querySelector("#fd-local-history").href = atlasPin(state.fieldId, { lat, lon: lng });
+    state.pixels.select([lng, lat]);
     historyLink.href = explorerPin({lat,lon:lng});
-    historyLink.textContent = "View pixel history at " + point.replace(",", ", ") + " ↗";
+    historyLink.textContent = "Public archive at " + point.replace(",", ", ") + " ↗";
     historyLink.hidden = false;
     const load = section.querySelector("#fd-weather-load");
     const result = section.querySelector("#fd-weather-result");

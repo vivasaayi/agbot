@@ -1,6 +1,7 @@
 """Run Atlas interactions against the same disposable data as sensor validation."""
 
 import hashlib
+import context_fixture
 import os
 import runpy
 import secrets
@@ -30,6 +31,8 @@ with tempfile.TemporaryDirectory() as folder:
         db.execute(
             """UPDATE fields SET boundary_json='{"type":"Polygon","coordinates":[[[0,0],[0.0003,0],[0.0003,0.0001],[0,0.0001],[0,0]]]}' WHERE field_id='plot'"""
         )
+        context_fixture.seed(db)
+        context_fixture.seed_decline(db, root)
         db.commit()
     env = {
         "RUST_LOG": "geo_hub=info",
@@ -45,6 +48,7 @@ with tempfile.TemporaryDirectory() as folder:
         "GEO_HUB__WORKSPACE_WEB_ROOT": str(Path("geo_hub/web").resolve()),
     }
     with server(root, env) as (url, _):
+        context_fixture.verify(url, token)
         subprocess.run(
             ["node", Path(__file__).with_name("browser.cjs")],
             env={**os.environ, "ATLAS_SESSION": token, "ATLAS_URL": url},
