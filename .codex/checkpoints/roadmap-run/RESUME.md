@@ -1,8 +1,10 @@
-# Track 2
+# Track 2 staging verified
 
 Run track2. Source hash 0a61a597496c77146b914b66e4151da1a6cd412b137db82c21a14c0a1118cd3a.
-Both batches through track2-field committed in fb7cb5f7635feee80d4d9bb80177e35be6e22abd.
-Local GIS, desktop/mobile Atlas and disposable PostgreSQL workflow passed. Evidence in SQLite.
+Both batches through track2-field committed in fb7cb5f. Integration and staging release a87366ac7edd5fccffe3d5c9ab1ff7f4b9b26384.
+Access-code login, dashboard, NDVI pin, Atlas context, workspace, browse and revocation passed.
+Hosted restore 20261219T054129Z-716f33b58224d9a1 passed. Image IDs and results in SQLite.
+Production unchanged. Backup scheduling disabled. VPS reboot pending.
 
-Next verify integration and VPS staging with access-code login and session revocation.
-Production unchanged. Independent field calibration and stress validation remain open.
+Next configure staging Google OAuth and verify linking, sign-in and isolation.
+Validate sensor calibration, timestamps and stress outcomes independently before accuracy claims.
