@@ -2,7 +2,7 @@
 // The only simulated identity provider is the external Google OAuth boundary.
 const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, X509Certificate, createHash } = require('node:crypto');
 const { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } = require('node:fs');
 const http = require('node:http');
 const https = require('node:https');
@@ -165,12 +165,26 @@ async function main() {
   mkdirSync(foreign, { mode: 0o700 });
   copyFileSync(work + '/issuer.pem', foreign + '/issuer.pem');
   await startBridge(foreign, foreign + '/socket', 'org-foreign');
+  // Trust just the ephemeral fixture key, including for service-worker scripts.
+  const cert = new X509Certificate(readFileSync(work + '/tls.crt'));
+  const pin = createHash('sha256')
+    .update(cert.publicKey.export({ type: 'spki', format: 'der' }))
+    .digest('base64');
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM,
-    args: ['--no-proxy-server', '--host-resolver-rules=MAP atlas.test 127.0.0.1'],
+    args: [
+      '--no-proxy-server',
+      '--host-resolver-rules=MAP atlas.test 127.0.0.1',
+      '--ignore-certificate-errors-spki-list=' + pin,
+    ],
   });
   cleanup.push(() => browser.close());
-  const context = await browser.newContext({ ignoreHTTPSErrors: true, serviceWorkers: 'block' });
+  const mobile = process.env.ATLAS_MOBILE === '1';
+  const context = await browser.newContext({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 850 },
+    hasTouch: mobile,
+    isMobile: mobile,
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const cdp = await context.newCDPSession(page);
@@ -242,6 +256,22 @@ async function main() {
   console.log(
     'PASS Google boundary mismatch rejected, signed subject mapped to seeded field without browser bearer',
   );
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  const denied = await new Promise((resolve, reject) => {
+    https.request(origin + '/api/portal/logout', {
+      method: 'POST',
+      ca: cert.toString(),
+      family: 4,
+      lookup: (_, options, done) => done(null, '127.0.0.1', 4),
+      headers: { Origin: 'https://unrelated.test', Cookie: cookie },
+    }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    }).on('error', reject).end();
+  });
+  assert.equal(denied, 403);
+  assert.equal(await fields(), 200);
+  console.log('PASS active service worker and cross-origin logout denial', mobile ? 'mobile' : 'desktop');
   const logout = page.waitForResponse((r) => r.url().endsWith('/api/portal/logout'));
   await page.click('#logout-button');
   assert.equal((await logout).status(), 200);
