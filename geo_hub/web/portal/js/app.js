@@ -39,6 +39,10 @@ function parseRoute() {
 async function mountRoute() {
   const route = parseRoute();
 
+  if (!isLoggedIn() && browserConfig.gateway) {
+    window.location.replace("/_identity/login");
+    return;
+  }
   if (!isLoggedIn() && route.name !== "login") {
     window.location.hash = "#/login";
     return;
@@ -112,6 +116,10 @@ logoutButton.addEventListener("click", async () => {
   }
   showAuthMessage("");
   clearSession();
+  if (browserConfig.gateway) {
+    window.location.replace("/_identity/signed-out");
+    return;
+  }
   window.location.hash = "#/login";
 });
 
@@ -167,7 +175,12 @@ async function startPortal() {
       response.ok ? response.json() : null),
   ]);
   if (config.status === "fulfilled" && config.value) {
-    browserConfig = { google: config.value.google, cookieLogin: config.value.cookie_login };
+    browserConfig = {
+      google: config.value.google,
+      cookieLogin: config.value.cookie_login,
+      gateway: config.value.gateway === true,
+    };
+    if (browserConfig.gateway) clearSession();
   }
   if (identity.status === "fulfilled" && identity.value) setBrowserIdentity(identity.value);
 

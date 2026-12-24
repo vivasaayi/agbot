@@ -11,7 +11,7 @@
 // - There is intentionally NO background sync: mutations made while offline
 //   are not queued or replayed. The user must retry once back online.
 
-const CACHE_VERSION = "agbot-portal-v17";
+const CACHE_VERSION = "agbot-portal-v18";
 
 const PRECACHE_URLS = [
   "/workspace/gis/client.mjs",
@@ -99,7 +99,7 @@ self.addEventListener("fetch", (event) => {
           return cached;
         }
         return fetch(event.request).then((response) => {
-          if (response.ok) {
+          if (response.ok && !response.redirected) {
             const copy = response.clone();
             caches
               .open(CACHE_VERSION)
